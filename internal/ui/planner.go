@@ -1,0 +1,753 @@
+package ui
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"github.com/ncruces/zenity"
+
+	"tidyunpack/internal/archive"
+	"tidyunpack/internal/config"
+	"tidyunpack/internal/engine"
+	"tidyunpack/internal/sevenzip"
+)
+
+// The planner previews archives before extraction: it lists each archive
+// with 7z (no extraction), shows the content tree with checkboxes on the
+// wrapper levels, a mode switch, and a tree of the result at the actual
+// destination. It is shared by the home page and the "choose" window.
+
+type planMode string
+
+const (
+	modeArchive planMode = "archive"
+	modeContent planMode = "content"
+	modeFlatten planMode = "flatten"
+	modeCustom  planMode = "custom"
+)
+
+// There is no "Auto" mode here: the configured strategy only picks the
+// initial selection, which is always one of these concrete modes
+// (auto: single file → Flatten, single / nested folder → Content folder,
+// multiple items → Archive-name folder).
+var planModes = []segment{
+	{string(modeArchive), M("Archive-name folder")},
+	{string(modeContent), M("Content folder")},
+	{string(modeFlatten), M("Flatten")},
+	{string(modeCustom), M("Custom")},
+}
+
+func modeKeep(m planMode, an *engine.Analysis) (engine.Keep, bool) {
+	n := len(an.Chain)
+	switch m {
+	case modeArchive:
+		return engine.KeepFor(config.ActArchive, n), true
+	case modeContent: // only meaningful when there are wrapper folders
+		return engine.KeepFor(config.ActContentTop, n), n > 0
+	case modeFlatten:
+		return engine.KeepFor(config.ActFlatten, n), true
+	}
+	return engine.Keep{}, false
+}
+
+// matchMode names a Keep; prefer keeps the current mode if it still matches.
+func matchMode(k engine.Keep, an *engine.Analysis, prefer planMode) planMode {
+	for _, m := range []planMode{prefer, modeArchive, modeContent, modeFlatten} {
+		if mk, ok := modeKeep(m, an); ok && mk.Equal(k) {
+			return m
+		}
+	}
+	return modeCustom
+}
+
+type planItem struct {
+	set  archive.Set
+	name string // archive base name = name of the archive-name folder
+
+	cancel   context.CancelFunc
+	loading  bool
+	err      string
+	locked   bool // encrypted listing: needs a password
+	password string
+
+	an      *engine.Analysis
+	mode    planMode
+	checks  []widget.Bool // 0 = archive-name level, i+1 = Chain[i]
+	srcRoot *engine.Node  // virtual node named after the archive
+	level   map[*engine.Node]int
+	src     *treeView
+	res     *treeView
+
+	resKey    string
+	resRoot   *engine.Node
+	resBadges map[*engine.Node]badgeKind
+
+	sel, remove, unlock widget.Clickable
+	pw                  widget.Editor
+}
+
+func (it *planItem) keep() engine.Keep {
+	k := engine.Keep{Archive: it.checks[0].Value, Levels: make([]bool, len(it.checks)-1)}
+	for i := range k.Levels {
+		k.Levels[i] = it.checks[i+1].Value
+	}
+	return k
+}
+
+func (it *planItem) setKeep(k engine.Keep) {
+	it.checks[0].Value = k.Archive
+	for i, v := range k.Levels {
+		it.checks[i+1].Value = v
+	}
+}
+
+type planner struct {
+	st     *state
+	policy config.Policy // decides the initial layout of new archives
+	items  []*planItem
+	cur    int
+	dest   string // "" = next to each archive
+
+	mode     widget.Enum
+	del      widget.Bool
+	files    widget.List
+	busySlot chan struct{} // limits concurrent 7z listings
+
+	add, clear, applyAll, chooseDest, resetDest, extract widget.Clickable
+
+	// onExtract receives the items to extract; the planner is cleared after.
+	onExtract func(items []*planItem, dest string, deleteOriginal bool)
+	compact   bool // hide the add / clear buttons (choose window)
+}
+
+func newPlanner(st *state, policy config.Policy) *planner {
+	p := &planner{st: st, policy: policy, busySlot: make(chan struct{}, 2)}
+	p.files.Axis = layout.Vertical
+	p.del.Value = st.cfg.DeleteOriginal
+	return p
+}
+
+func (p *planner) empty() bool { return len(p.items) == 0 }
+
+// Add queues archives for preview (UI goroutine).
+func (p *planner) Add(paths []string) {
+	var files []string
+	for _, f := range paths {
+		if st, err := os.Stat(f); err == nil && !st.IsDir() {
+			files = append(files, f)
+		}
+	}
+	seen := map[string]bool{}
+	for _, it := range p.items {
+		seen[strings.ToLower(it.set.First)] = true
+	}
+	if len(p.items) == 0 {
+		p.del.Value = p.st.cfg.DeleteOriginal
+	}
+	for _, s := range archive.Resolve(files) {
+		if seen[strings.ToLower(s.First)] {
+			continue
+		}
+		seen[strings.ToLower(s.First)] = true
+		it := &planItem{set: s, name: archive.BaseName(s.First), src: newTreeView(), res: newTreeView()}
+		it.pw.SingleLine, it.pw.Submit, it.pw.Mask = true, true, '•'
+		p.items = append(p.items, it)
+		p.inspect(it)
+	}
+}
+
+func (p *planner) inspect(it *planItem) {
+	if it.cancel != nil {
+		it.cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	it.cancel, it.loading, it.err, it.locked = cancel, true, "", false
+	exe, set, pw := p.st.cfg.SevenZipPath, it.set, it.password
+	go func() {
+		select {
+		case p.busySlot <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		an, err := engine.Inspect(ctx, exe, set, pw)
+		<-p.busySlot
+		if ctx.Err() != nil {
+			return
+		}
+		p.st.post(func() { p.inspected(it, an, err) })
+	}()
+}
+
+func (p *planner) inspected(it *planItem, an engine.Analysis, err error) {
+	it.loading = false
+	switch {
+	case errors.Is(err, sevenzip.ErrPassword):
+		it.locked = true
+		if it.password != "" {
+			it.err = T("Wrong password, please try again.")
+		}
+		return
+	case err != nil:
+		it.err = err.Error()
+		return
+	}
+	it.an = &an
+	it.srcRoot = &engine.Node{Name: it.name, Dir: true, Children: an.Root.Children}
+	it.level = map[*engine.Node]int{it.srcRoot: 0}
+	it.checks = make([]widget.Bool, 1+len(an.Chain))
+	it.src.expand(it.srcRoot)
+	n := an.Root
+	for i := range an.Chain {
+		n = n.Children[0]
+		it.level[n] = i + 1
+		it.src.expand(n)
+	}
+	act := p.st.cfg.Resolve(p.policy, an.Shape)
+	if act == config.ActAsk {
+		act = config.AutoAction(an.Shape)
+	}
+	k := engine.KeepFor(act, len(an.Chain))
+	it.setKeep(k)
+	it.mode = matchMode(k, &an, modeArchive)
+}
+
+func (p *planner) removeAt(i int) {
+	if c := p.items[i].cancel; c != nil {
+		c()
+	}
+	p.items = append(p.items[:i], p.items[i+1:]...)
+	if p.cur >= len(p.items) {
+		p.cur = max(0, len(p.items)-1)
+	}
+}
+
+// close cancels running listings.
+func (p *planner) close() {
+	for len(p.items) > 0 {
+		p.removeAt(0)
+	}
+}
+
+func (p *planner) selected() *planItem {
+	if p.cur < len(p.items) {
+		return p.items[p.cur]
+	}
+	return nil
+}
+
+func (p *planner) target(it *planItem) string {
+	if p.dest != "" {
+		return p.dest
+	}
+	return filepath.Dir(it.set.First)
+}
+
+func (p *planner) pickFiles() {
+	var exts []string
+	for _, e := range archive.MenuExtensions {
+		exts = append(exts, "*"+e)
+	}
+	exts = append(exts, "*.part*.rar", "*.r00", "*.z01", "*.0??")
+	go func() {
+		files, err := zenity.SelectFileMultiple(zenity.Title(T("Select archives")),
+			zenity.FileFilters{
+				{Name: T("Archives"), Patterns: exts, CaseFold: true},
+				{Name: T("All files"), Patterns: []string{"*.*"}},
+			})
+		if err == nil && len(files) > 0 {
+			p.st.post(func() { p.Add(files) })
+		}
+	}()
+}
+
+func (p *planner) pickDest() {
+	start := p.dest
+	if it := p.selected(); start == "" && it != nil {
+		start = filepath.Dir(it.set.First)
+	}
+	go func() {
+		opts := []zenity.Option{zenity.Title(T("Extract to…")), zenity.Directory()}
+		if start != "" {
+			opts = append(opts, zenity.Filename(start+`\`))
+		}
+		if dir, err := zenity.SelectFile(opts...); err == nil && dir != "" {
+			p.st.post(func() { p.dest = dir })
+		}
+	}()
+}
+
+// update handles all input before anything is drawn, so every view of the
+// state (checkboxes, both trees, the target line) changes in the same frame.
+func (p *planner) update(gtx C) {
+	for i := 0; i < len(p.items); i++ {
+		it := p.items[i]
+		if it.remove.Clicked(gtx) {
+			p.removeAt(i)
+			i--
+			continue
+		}
+		if it.sel.Clicked(gtx) {
+			p.cur = i
+		}
+	}
+	if p.add.Clicked(gtx) {
+		p.pickFiles()
+	}
+	if p.clear.Clicked(gtx) {
+		p.close()
+	}
+	if p.chooseDest.Clicked(gtx) {
+		p.pickDest()
+	}
+	if p.resetDest.Clicked(gtx) {
+		p.dest = ""
+	}
+	it := p.selected()
+	if it != nil && it.locked {
+		submit := it.unlock.Clicked(gtx)
+		for {
+			ev, ok := it.pw.Update(gtx)
+			if !ok {
+				break
+			}
+			if _, ok := ev.(widget.SubmitEvent); ok {
+				submit = true
+			}
+		}
+		if submit && it.pw.Text() != "" {
+			it.password = it.pw.Text()
+			p.inspect(it)
+		}
+	}
+	if it != nil && it.an != nil {
+		p.mode.Value = string(it.mode)
+		if p.mode.Update(gtx) {
+			it.mode = planMode(p.mode.Value)
+			if k, ok := modeKeep(it.mode, it.an); ok {
+				it.setKeep(k)
+			}
+		}
+		changed := false
+		for i := range it.checks {
+			if it.checks[i].Update(gtx) {
+				changed = true
+			}
+		}
+		if changed {
+			it.mode = matchMode(it.keep(), it.an, it.mode)
+		}
+		if p.applyAll.Clicked(gtx) {
+			for _, o := range p.items {
+				if o == it || o.an == nil {
+					continue
+				}
+				if k, ok := modeKeep(it.mode, o.an); ok {
+					o.setKeep(k)
+					o.mode = it.mode
+				} else if len(o.checks) == len(it.checks) {
+					o.setKeep(it.keep())
+					o.mode = matchMode(o.keep(), o.an, modeCustom)
+				}
+			}
+		}
+	}
+	if p.extract.Clicked(gtx) && len(p.items) > 0 && p.onExtract != nil {
+		items := p.items
+		p.items, p.cur = nil, 0
+		p.onExtract(items, p.dest, p.del.Value)
+	}
+}
+
+// result builds (and caches) the tree of what the destination will contain.
+func (p *planner) result(it *planItem) *engine.Node {
+	keep := it.keep()
+	target := p.target(it)
+	comps := keep.Components(it.name, it.an.Chain)
+	key := target + "\x00" + strings.Join(comps, "\x00")
+	if key == it.resKey && it.resRoot != nil {
+		return it.resRoot
+	}
+	it.resKey = key
+	it.resBadges = map[*engine.Node]badgeKind{}
+	root := &engine.Node{Name: target, Dir: true}
+	it.res.expand(root)
+	parent, path := root, target
+	for _, c := range comps {
+		n := &engine.Node{Name: c, Dir: true}
+		path = filepath.Join(path, c)
+		it.resBadges[n] = badgeNew
+		if exists(path) {
+			it.resBadges[n] = badgeExists
+		}
+		parent.Children = []*engine.Node{n}
+		it.res.expand(n)
+		parent = n
+	}
+	payload := engine.Payload(*it.an)
+	parent.Children = payload.Children
+	parent.Truncated = payload.Truncated
+	if len(comps) == 0 {
+		for _, c := range payload.Children {
+			if exists(filepath.Join(target, c.Name)) {
+				it.resBadges[c] = badgeExists
+			}
+		}
+	}
+	it.resRoot = root
+	return root
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// ---- layout ---------------------------------------------------------------
+
+func (p *planner) Layout(gtx C, th *Theme) D {
+	p.update(gtx)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx C) D { return p.fileList(gtx, th) }),
+		vgap(12),
+		layout.Flexed(1, func(gtx C) D { return p.detail(gtx, th) }),
+		vgap(12),
+		layout.Rigid(func(gtx C) D { return p.footer(gtx, th) }),
+	)
+}
+
+func (p *planner) fileList(gtx C, th *Theme) D {
+	return Card(gtx, func(gtx C) D {
+		return col(gtx,
+			layout.Rigid(func(gtx C) D {
+				return row(gtx,
+					layout.Flexed(1, th.Heading(N("{{.Count}} archive", "{{.Count}} archives", len(p.items))).Layout),
+					layout.Rigid(func(gtx C) D {
+						if p.compact {
+							return D{}
+						}
+						return row(gtx,
+							layout.Rigid(func(gtx C) D { return th.Button(gtx, &p.add, btnGhost, T("Add…")) }),
+							layout.Rigid(func(gtx C) D { return th.Button(gtx, &p.clear, btnGhost, T("Clear")) }),
+						)
+					}),
+				)
+			}),
+			vgap(6),
+			layout.Rigid(func(gtx C) D {
+				gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(unit.Dp(32*3.5)))
+				return th.list(gtx, &p.files, len(p.items), func(gtx C, i int) D { return p.fileRow(gtx, th, i) })
+			}),
+		)
+	})
+}
+
+func (p *planner) itemStatus(it *planItem) (string, bool) {
+	switch {
+	case it.loading:
+		return T("Reading…"), false
+	case it.locked:
+		return T("Encrypted"), true
+	case it.err != "":
+		return T("Cannot preview"), true
+	case it.an != nil:
+		return T(it.an.Shape.String()), false
+	}
+	return "", false
+}
+
+func (p *planner) fileRow(gtx C, th *Theme, i int) D {
+	it := p.items[i]
+	selected := i == p.cur
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	return it.sel.Layout(gtx, func(gtx C) D {
+		bg := colSurface
+		if selected {
+			bg = colAccentSoft
+		} else if it.sel.Hovered() {
+			bg = colSubtle
+		}
+		return surface(gtx, bg, bg, 6, layout.Inset{Top: 4, Bottom: 4, Left: 8, Right: 2}, func(gtx C) D {
+			status, warn := p.itemStatus(it)
+			return row(gtx,
+				layout.Rigid(func(gtx C) D { return icon(gtx, icArchive, colFaint, 18) }),
+				hgap(10),
+				layout.Rigid(func(gtx C) D {
+					l := th.Body(filepath.Base(it.set.First))
+					l.MaxLines = 1
+					if selected {
+						l.Font.Weight = font.Medium
+					}
+					return l.Layout(gtx)
+				}),
+				hgap(10),
+				layout.Flexed(1, func(gtx C) D {
+					c := colFaint
+					if warn {
+						c = colWarn
+					}
+					l := th.Text(12, c, status)
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				}),
+				layout.Rigid(func(gtx C) D {
+					if it.an == nil {
+						return D{}
+					}
+					return layout.Inset{Right: 6}.Layout(gtx, th.Small(T(modeLabel(it.mode))).Layout)
+				}),
+				layout.Rigid(func(gtx C) D { return th.IconButton(gtx, &it.remove, icClose, 16) }),
+			)
+		})
+	})
+}
+
+func modeLabel(m planMode) string {
+	for _, s := range planModes {
+		if s.Key == string(m) {
+			return s.Label
+		}
+	}
+	return ""
+}
+
+func (p *planner) detail(gtx C, th *Theme) D {
+	it := p.selected()
+	if it == nil {
+		return D{}
+	}
+	return Card(gtx, func(gtx C) D {
+		gtx.Constraints.Min = gtx.Constraints.Max
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx C) D {
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx C) D { return th.Muted(T("Mode")).Layout(gtx) }),
+					hgap(12),
+					layout.Rigid(func(gtx C) D {
+						if it.an == nil {
+							gtx = gtx.Disabled()
+						}
+						var segs []segment
+						for _, s := range planModes {
+							if s.Key == string(modeContent) && (it.an == nil || len(it.an.Chain) == 0) {
+								continue // no content folder to keep
+							}
+							segs = append(segs, segment{s.Key, T(s.Label)})
+						}
+						return th.Segmented(gtx, &p.mode, segs)
+					}),
+					layout.Flexed(1, layout.Spacer{}.Layout),
+					layout.Rigid(func(gtx C) D {
+						if len(p.items) < 2 || it.an == nil {
+							return D{}
+						}
+						return th.Button(gtx, &p.applyAll, btnGhost, T("Apply to all"))
+					}),
+				)
+			}),
+			vgap(12),
+			layout.Flexed(1, func(gtx C) D {
+				switch {
+				case it.loading:
+					return layout.Center.Layout(gtx, th.Muted(T("Reading the archive…")).Layout)
+				case it.locked:
+					return p.unlockForm(gtx, th, it)
+				case it.err != "":
+					return layout.Center.Layout(gtx, func(gtx C) D {
+						return col(gtx,
+							layout.Rigid(th.Text(13, colDanger, it.err).Layout),
+							vgap(6),
+							layout.Rigid(th.Small(T("It is extracted with the configured strategy.")).Layout),
+						)
+					})
+				case it.an == nil:
+					return D{}
+				}
+				return p.trees(gtx, th, it)
+			}),
+		)
+	})
+}
+
+func (p *planner) unlockForm(gtx C, th *Theme, it *planItem) D {
+	return layout.Center.Layout(gtx, func(gtx C) D {
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(380))
+		return col(gtx,
+			layout.Rigid(th.Body(T("The archive is encrypted. Enter the password to preview it.")).Layout),
+			vgap(4),
+			layout.Rigid(func(gtx C) D {
+				msg, c := T("Or extract directly; the password is asked then."), colFaint
+				if it.err != "" {
+					msg, c = it.err, colDanger
+				}
+				return th.Text(12, c, msg).Layout(gtx)
+			}),
+			vgap(10),
+			layout.Rigid(func(gtx C) D {
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx C) D { return th.Field(gtx, &it.pw, T("Password")) }),
+					hgap(8),
+					layout.Rigid(func(gtx C) D { return th.Button(gtx, &it.unlock, btnSecondary, T("Unlock")) }),
+				)
+			}),
+		)
+	})
+}
+
+func (p *planner) trees(gtx C, th *Theme, it *planItem) D {
+	res := p.result(it)
+	pane := func(title, hint string, w layout.Widget) layout.FlexChild {
+		return layout.Flexed(1, func(gtx C) D {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx C) D {
+					return row(gtx,
+						layout.Rigid(th.Text(12.5, colMuted, title).Layout),
+						hgap(8),
+						layout.Flexed(1, func(gtx C) D {
+							l := th.Small(hint)
+							l.MaxLines = 1
+							return l.Layout(gtx)
+						}),
+					)
+				}),
+				vgap(6),
+				layout.Flexed(1, func(gtx C) D {
+					return surface(gtx, colSubtle, colBorder, 6, layout.UniformInset(4), func(gtx C) D {
+						gtx.Constraints.Min = gtx.Constraints.Max
+						return w(gtx)
+					})
+				}),
+			)
+		})
+	}
+	return layout.Flex{}.Layout(gtx,
+		pane(T("Archive content"), T("Uncheck a level to drop it"), func(gtx C) D {
+			return it.src.Layout(gtx, th, it.srcRoot, func(n *engine.Node) rowDeco {
+				lvl, isLevel := it.level[n]
+				if !isLevel {
+					return rowDeco{}
+				}
+				on := it.checks[lvl].Value
+				d := rowDeco{check: &it.checks[lvl], dim: !on, strong: on}
+				if lvl == 0 {
+					d.icon, d.iconC = icArchive, colAccent
+					if on {
+						d.badge, d.kind = T("New folder"), badgeNew
+					}
+				}
+				return d
+			})
+		}),
+		hgap(12),
+		pane(T("Result"), N("{{.Count}} item", "{{.Count}} items", len(engine.Payload(*it.an).Children)), func(gtx C) D {
+			return it.res.Layout(gtx, th, res, func(n *engine.Node) rowDeco {
+				if n == res {
+					return rowDeco{icon: icOpen, iconC: colFolder, strong: true}
+				}
+				switch it.resBadges[n] {
+				case badgeNew:
+					return rowDeco{badge: T("New"), kind: badgeNew, strong: true}
+				case badgeExists:
+					return rowDeco{badge: T("Exists"), kind: badgeExists}
+				}
+				return rowDeco{}
+			})
+		}),
+	)
+}
+
+func (p *planner) footer(gtx C, th *Theme) D {
+	it := p.selected()
+	return col(gtx,
+		layout.Rigid(func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx C) D {
+					gtx.Constraints.Min.X = gtx.Dp(72)
+					return th.Muted(T("Extract to")).Layout(gtx)
+				}),
+				layout.Flexed(1, func(gtx C) D {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return surface(gtx, colSurface, colBorder, 7, layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}, func(gtx C) D {
+						path, note := p.dest, ""
+						if path == "" && it != nil {
+							path = p.target(it)
+							note = T("next to the archive")
+							if len(p.items) > 1 {
+								note = T("next to each archive")
+							}
+						}
+						return row(gtx,
+							layout.Rigid(func(gtx C) D { return icon(gtx, icFolder, colFolder, 16) }),
+							hgap(8),
+							layout.Rigid(func(gtx C) D {
+								l := th.Text(13.5, colText, path)
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							}),
+							layout.Flexed(1, func(gtx C) D {
+								if note == "" {
+									return D{}
+								}
+								l := th.Text(12.5, colFaint, "  ·  "+note)
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							}),
+						)
+					})
+				}),
+				hgap(8),
+				layout.Rigid(func(gtx C) D { return th.Button(gtx, &p.chooseDest, btnSecondary, T("Choose…")) }),
+				layout.Rigid(func(gtx C) D {
+					if p.dest == "" {
+						return D{}
+					}
+					return layout.Inset{Left: 4}.Layout(gtx, func(gtx C) D { return th.Button(gtx, &p.resetDest, btnGhost, T("Reset")) })
+				}),
+			)
+		}),
+		vgap(12),
+		layout.Rigid(func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx C) D {
+					return th.Checkbox(gtx, &p.del, T("Delete the original archive afterwards (to the Recycle Bin)"))
+				}),
+				layout.Flexed(1, layout.Spacer{}.Layout),
+				layout.Rigid(func(gtx C) D {
+					if len(p.items) == 0 || !p.st.sevenZipOK() {
+						gtx = gtx.Disabled()
+					}
+					label := T("Extract")
+					if len(p.items) > 1 {
+						label = N("Extract {{.Count}} archive", "Extract {{.Count}} archives", len(p.items))
+					}
+					return th.Button(gtx, &p.extract, btnPrimary, label)
+				}),
+			)
+		}),
+	)
+}
+
+// jobsFor converts planner items into engine plans.
+func jobsFor(items []*planItem, deleteOriginal bool) ([]archive.Set, []engine.Plan) {
+	sets := make([]archive.Set, len(items))
+	plans := make([]engine.Plan, len(items))
+	for i, it := range items {
+		if it.cancel != nil {
+			it.cancel()
+		}
+		del := deleteOriginal
+		sets[i] = it.set
+		plans[i] = engine.Plan{DeleteOriginal: &del, Password: it.password}
+		if it.an != nil {
+			k := it.keep()
+			plans[i].Keep, plans[i].ChainLen = &k, len(it.an.Chain)
+		}
+	}
+	return sets, plans
+}

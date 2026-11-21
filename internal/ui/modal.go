@@ -1,0 +1,307 @@
+package ui
+
+import (
+	"fmt"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+
+	"gioui.org/font"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
+
+	"tidyunpack/internal/config"
+	"tidyunpack/internal/engine"
+)
+
+// modal is a dialog drawn above the window content.
+type modal interface {
+	layout(gtx C, th *Theme, bare bool) D
+	finished() bool
+	cancel() // answer "cancel" without user input (window closing)
+}
+
+// modalHost queues dialogs requested by worker goroutines and implements
+// engine.Prompter by blocking until the user answers.
+type modalHost struct {
+	mu     sync.Mutex
+	queue  []modal
+	inv    func()
+	closed bool
+	// bare draws dialogs as the whole window content (task window) instead of
+	// a card over the dimmed page.
+	bare bool
+}
+
+func (h *modalHost) push(m modal) {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		m.cancel()
+		return
+	}
+	h.queue = append(h.queue, m)
+	h.mu.Unlock()
+	h.inv()
+}
+
+// closeAll cancels queued dialogs and any future ones.
+func (h *modalHost) closeAll() {
+	h.mu.Lock()
+	h.closed = true
+	q := h.queue
+	h.queue = nil
+	h.mu.Unlock()
+	for _, m := range q {
+		m.cancel()
+	}
+}
+
+func (h *modalHost) top() modal {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for len(h.queue) > 0 && h.queue[0].finished() {
+		h.queue = h.queue[1:]
+	}
+	if len(h.queue) == 0 {
+		return nil
+	}
+	return h.queue[0]
+}
+
+// Layout draws content and, if any, the active dialog on top. The content
+// is disabled while a dialog is shown.
+func (h *modalHost) Layout(gtx C, th *Theme, content layout.Widget) D {
+	m := h.top()
+	if m == nil {
+		return content(gtx)
+	}
+	if h.bare {
+		return layout.UniformInset(22).Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min = gtx.Constraints.Max
+			d := m.layout(gtx, th, true)
+			if m.finished() {
+				h.inv()
+			}
+			return d
+		})
+	}
+	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
+		layout.Expanded(func(gtx C) D { return content(gtx.Disabled()) }),
+		layout.Expanded(func(gtx C) D {
+			defer clip.Rect{Max: gtx.Constraints.Min}.Push(gtx.Ops).Pop()
+			paint.Fill(gtx.Ops, colScrim)
+			return D{Size: gtx.Constraints.Min}
+		}),
+		layout.Stacked(func(gtx C) D {
+			return layout.UniformInset(20).Layout(gtx, func(gtx C) D {
+				d := m.layout(gtx, th, false)
+				if m.finished() {
+					h.inv()
+				}
+				return d
+			})
+		}),
+	)
+}
+
+// answer delivers a dialog result exactly once (user click or window close).
+type answer[T any] struct {
+	once sync.Once
+	done atomic.Bool
+	ch   chan T
+}
+
+func (a *answer[T]) init()          { a.ch = make(chan T, 1) }
+func (a *answer[T]) send(v T)       { a.once.Do(func() { a.done.Store(true); a.ch <- v }) }
+func (a *answer[T]) finished() bool { return a.done.Load() }
+func (a *answer[T]) wait() T        { return <-a.ch }
+
+// dialogFrame draws the dialog card with a title and a button row.
+func dialogFrame(gtx C, th *Theme, bare bool, width unit.Dp, title, subtitle string, body layout.Widget, buttons ...layout.FlexChild) D {
+	frame := func(gtx C, w layout.Widget) D {
+		if bare {
+			return w(gtx)
+		}
+		dw := min(gtx.Dp(width), gtx.Constraints.Max.X)
+		gtx.Constraints.Min.X, gtx.Constraints.Max.X = dw, dw
+		return surface(gtx, colSurface, colBorder, 12, layout.UniformInset(22), w)
+	}
+	return frame(gtx, func(gtx C) D {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx C) D {
+				l := th.Text(16, colText, title)
+				l.Font.Weight = font.SemiBold
+				return l.Layout(gtx)
+			}),
+			layout.Rigid(func(gtx C) D {
+				if subtitle == "" {
+					return D{}
+				}
+				return layout.Inset{Top: 4}.Layout(gtx, th.Muted(subtitle).Layout)
+			}),
+			vgap(16),
+			layout.Flexed(1, body),
+			vgap(18),
+			layout.Rigid(func(gtx C) D {
+				return layout.Flex{Spacing: layout.SpaceStart, Alignment: layout.Middle}.Layout(gtx, buttons...)
+			}),
+		)
+	})
+}
+
+// ---- password -----------------------------------------------------------
+
+type passwordModal struct {
+	name    string
+	retry   bool
+	ed      widget.Editor
+	ok, no  widget.Clickable
+	focused bool
+	answer[passwordReply]
+}
+
+type passwordReply struct {
+	pw string
+	ok bool
+}
+
+func (h *modalHost) Password(name string, retry bool) (string, bool) {
+	m := &passwordModal{name: name, retry: retry}
+	m.answer.init()
+	m.ed.SingleLine = true
+	m.ed.Submit = true
+	m.ed.Mask = '•'
+	h.push(m)
+	r := m.wait()
+	return r.pw, r.ok
+}
+
+func (m *passwordModal) cancel()        { m.send(passwordReply{}) }
+func (m *passwordModal) finish(ok bool) { m.send(passwordReply{m.ed.Text(), ok}) }
+
+func (m *passwordModal) layout(gtx C, th *Theme, bare bool) D {
+	if !m.focused {
+		gtx.Execute(key.FocusCmd{Tag: &m.ed})
+		m.focused = true
+	}
+	for {
+		ev, ok := m.ed.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, ok := ev.(widget.SubmitEvent); ok {
+			m.finish(true)
+		}
+	}
+	if m.ok.Clicked(gtx) {
+		m.finish(true)
+	}
+	if m.no.Clicked(gtx) {
+		m.finish(false)
+	}
+	sub := T("This archive is encrypted. Enter the password.")
+	if m.retry {
+		sub = T("Wrong password, please try again.")
+	}
+	if !bare {
+		gtx.Constraints.Max.Y = gtx.Dp(230)
+	}
+	return dialogFrame(gtx, th, bare, 420, T("Password required · {{.Name}}", "Name", m.name), sub,
+		func(gtx C) D { return th.Field(gtx, &m.ed, T("Password")) },
+		layout.Rigid(func(gtx C) D { return th.Button(gtx, &m.no, btnSecondary, T("Skip")) }),
+		hgap(8),
+		layout.Rigid(func(gtx C) D { return th.Button(gtx, &m.ok, btnPrimary, T("OK")) }),
+	)
+}
+
+// ---- conflict -----------------------------------------------------------
+
+type conflictModal struct {
+	target string
+	choice widget.Enum
+	all    widget.Bool
+	ok, no widget.Clickable
+	answer[conflictReply]
+}
+
+type conflictReply struct {
+	c   config.Conflict
+	all bool
+	ok  bool
+}
+
+var conflictChoices = []struct {
+	c           config.Conflict
+	label, desc string
+}{
+	{config.ConflictRename, M("Rename automatically"), M("Keep the existing item; name the new one \"name (1)\"")},
+	{config.ConflictOverwrite, M("Merge and overwrite"), M("Merge into the existing folder; files with the same name are replaced")},
+	{config.ConflictSkip, M("Merge and skip"), M("Merge into the existing folder; existing files are kept")},
+	{config.ConflictReplace, M("Replace"), M("Move the existing item to the Recycle Bin, then put the new one")},
+}
+
+func (h *modalHost) Conflict(target string) (config.Conflict, bool, bool) {
+	m := &conflictModal{target: target}
+	m.answer.init()
+	m.choice.Value = string(config.ConflictRename)
+	h.push(m)
+	r := m.wait()
+	return r.c, r.all, r.ok
+}
+
+func (m *conflictModal) cancel() { m.send(conflictReply{}) }
+
+func (m *conflictModal) layout(gtx C, th *Theme, bare bool) D {
+	if m.ok.Clicked(gtx) {
+		m.send(conflictReply{config.Conflict(m.choice.Value), m.all.Value, true})
+	}
+	if m.no.Clicked(gtx) {
+		m.cancel()
+	}
+	if !bare {
+		gtx.Constraints.Max.Y = gtx.Dp(420)
+	}
+	return dialogFrame(gtx, th, bare, 480, T("Destination already exists"), filepath.Base(m.target)+"  ·  "+filepath.Dir(m.target),
+		func(gtx C) D {
+			children := []layout.FlexChild{}
+			for _, c := range conflictChoices {
+				c := c
+				children = append(children, layout.Rigid(func(gtx C) D {
+					return th.Radio(gtx, &m.choice, string(c.c), T(c.label), T(c.desc))
+				}))
+			}
+			children = append(children, vgap(10), layout.Rigid(func(gtx C) D {
+				return th.Checkbox(gtx, &m.all, T("Do the same for the remaining conflicts"))
+			}))
+			return col(gtx, children...)
+		},
+		layout.Rigid(func(gtx C) D { return th.Button(gtx, &m.no, btnSecondary, T("Cancel extraction")) }),
+		hgap(8),
+		layout.Rigid(func(gtx C) D { return th.Button(gtx, &m.ok, btnPrimary, T("OK")) }),
+	)
+}
+
+// ChooseLayout is only reached when no preview plan exists for an archive
+// (the UI previews whenever "ask" can happen); fall back to the suggestion.
+func (h *modalHost) ChooseLayout(req engine.LayoutRequest) (engine.Keep, bool, bool) {
+	return req.Initial, req.DeleteOriginal, true
+}
+
+func humanSize(n int64) string {
+	const k = 1024
+	switch {
+	case n < k:
+		return fmt.Sprintf("%d B", n)
+	case n < k*k:
+		return fmt.Sprintf("%.1f KB", float64(n)/k)
+	case n < k*k*k:
+		return fmt.Sprintf("%.1f MB", float64(n)/k/k)
+	default:
+		return fmt.Sprintf("%.2f GB", float64(n)/k/k/k)
+	}
+}

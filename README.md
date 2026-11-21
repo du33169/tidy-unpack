@@ -1,0 +1,42 @@
+# Tidy Unpack
+
+Smart, clean archive extraction on Windows, powered by an external 7-Zip, with a Gio UI.
+
+## Development
+
+All tools come from pixi. Personal environment variables go into an optional, git-ignored `.env`
+(`KEY=VALUE` lines, loaded on pixi activation by `tools/dotenv.bat`), e.g. to keep Go caches in the
+project (`GOMODCACHE=%PIXI_PROJECT_ROOT%\.cache\go\pkg\mod`, `GOCACHE=...`) or to set `GOPROXY`.
+
+| Task | What it does |
+| --- | --- |
+| `pixi run build` | Release build → `bin/tidy-unpack.exe` (GUI subsystem) |
+| `pixi run build-debug` | Console build → `bin/tidy-unpack-debug.exe` (logs and panics visible) |
+| `pixi run start` | Build, then open the GUI |
+| `pixi run dev -- --mode ask x.zip` | Debug build, then extract with arguments |
+| `pixi run test` / `vet` / `fmt` / `tidy` | Tests (end-to-end tests use the installed 7-Zip) / checks |
+| `pixi run install-menu` / `uninstall-menu` | Add / remove the Explorer context menu for `bin/tidy-unpack.exe` |
+
+## Usage
+
+```
+tidy-unpack                       open the main window (wizard on first run)
+tidy-unpack --settings            open on the settings page
+tidy-unpack [--mode M] FILE...    extract; M = config (default) | auto | archive | flatten | ask
+tidy-unpack --config PATH         use another settings file (default: tidy-unpack.json next to the exe)
+```
+
+## Layout
+- `internal/config` – settings, policies, per-shape actions
+- `internal/archive` – clean base names, multi-volume sets, tar wrappers
+- `internal/sevenzip` – 7z detection (PATH → registry → C:\Program Files) and extraction
+- `internal/engine` – staging → classify → keep/drop wrapper levels → place (conflicts) → recycle originals
+- `internal/winx` – context menu (HKCU), recycle bin, Explorer file drop
+- `internal/ui` – Gio UI: main window, settings, wizard, task window, dialogs
+- `internal/i18n` – go-i18n wrapper; English source strings in code, translations in `locales/*.toml`
+
+## Translations
+UI strings are written in English directly in the code via `T("...")`, `N(one, other, n)` and `M("...")`
+(mark only, translated where displayed). `locales/zh.toml` maps each English string to Chinese.
+`pixi run test` fails on missing / unused entries and on mismatched `{{.Placeholders}}`, printing a
+ready-to-paste line for each missing string. Language = System / English / 简体中文 in Settings.

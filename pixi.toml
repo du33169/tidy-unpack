@@ -1,0 +1,34 @@
+[workspace]
+name = "tidy-unpack"
+version = "0.1.0"
+description = "Smart & clean archive extractor powered by 7-Zip, with a Gio UI"
+channels = ["conda-forge"]
+platforms = ["win-64"]
+
+[tasks]
+tidy = { cmd = "go mod tidy", description = "Sync go.mod / go.sum" }
+fmt = { cmd = "go fmt ./...", description = "Format sources" }
+vet = { cmd = "go vet ./...", description = "Static checks" }
+test = { cmd = "go test ./...", description = "Run unit tests" }
+# Release build: GUI subsystem (no console window), stripped.
+build = { cmd = "go build -trimpath -ldflags \"-s -w -H windowsgui -X main.version=0.1.0\" -o bin/tidy-unpack.exe ./cmd/tidy-unpack", description = "Build bin/tidy-unpack.exe" }
+# Debug build: console subsystem so logs / panics are visible.
+build-debug = { cmd = "go build -o bin/tidy-unpack-debug.exe ./cmd/tidy-unpack", description = "Build bin/tidy-unpack-debug.exe (console)" }
+# `pixi run start` opens the GUI; `pixi run start -- --mode ask x.zip` extracts.
+start = { cmd = "bin\\tidy-unpack.exe", depends-on = ["build"], description = "Build and run the release exe" }
+dev = { cmd = "bin\\tidy-unpack-debug.exe", depends-on = ["build-debug"], description = "Build and run the debug exe with console output" }
+install-menu = { cmd = "bin\\tidy-unpack.exe --install-menu", depends-on = ["build"], description = "Register the Explorer context menu for bin/tidy-unpack.exe" }
+uninstall-menu = { cmd = "bin\\tidy-unpack.exe --uninstall-menu", depends-on = ["build"], description = "Remove the Explorer context menu" }
+clean = { cmd = "rm -rf bin .tmp", description = "Remove build output and temp files" }
+
+[dependencies]
+go = ">=1.26"
+
+[activation.env]
+GOTOOLCHAIN = "local" # always the Go from this environment, never a downloaded one
+CGO_ENABLED = "0"
+
+# Personal settings (cache dirs, proxy, ...) go into an optional, git-ignored
+# .env next to this file (KEY=VALUE lines, %VAR% expanded; see tools/dotenv.bat).
+[activation]
+scripts = ["tools/dotenv.bat"]

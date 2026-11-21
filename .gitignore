@@ -1,0 +1,36 @@
+# pixi environments (pixi.toml / pixi.lock are committed)
+.pixi/*
+!.pixi/config.toml
+
+# personal environment loaded on pixi activation (tools/dotenv.bat)
+.env
+
+# project-local caches and scratch (GOCACHE, GOMODCACHE, TEMP; set in .env)
+.cache/
+.tmp/
+
+# build output
+bin/
+dist/
+*.exe
+*.exe~
+*.syso
+*.test
+*.out
+*.prof
+coverage.*
+
+# runtime config written next to the exe
+tidy-unpack.json
+
+# logs
+*.log
+
+# editors / OS
+.vscode/
+.idea/
+*.swp
+*~
+Thumbs.db
+desktop.ini
+.DS_Store
