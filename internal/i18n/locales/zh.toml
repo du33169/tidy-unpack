@@ -196,3 +196,17 @@
 "Extract {{.Count}} archives" = "解压 {{.Count}} 个文件"
 "Choose how to extract" = "选择解压方式"
 "Release to add" = "松开以添加"
+
+# about
+"About" = "关于"
+"Clean archive extraction powered by 7-Zip: no more nested wrapper folders." = "基于 7-Zip 的整洁解压：不再有层层嵌套的多余文件夹。"
+"This installation" = "本机安装"
+"Program" = "程序"
+"Settings file" = "设置文件"
+"Open folder" = "打开文件夹"
+"7-Zip website" = "7-Zip 官网"
+"Not found" = "未找到"
+"Open-source components" = "开源组件"
+"Tidy Unpack is built with these libraries. Click one to see its page and full license." = "Tidy Unpack 使用了以下开源库。点击可查看其主页与完整许可证。"
+"7-Zip (GNU LGPL, © Igor Pavlov) is called as an external program and is not bundled." = "7-Zip（GNU LGPL，© Igor Pavlov）作为外部程序调用，未随本程序分发。"
+"Icons: Material Design icons by Google (Apache-2.0), via golang.org/x/exp/shiny." = "图标：Google Material Design 图标（Apache-2.0），经由 golang.org/x/exp/shiny。"

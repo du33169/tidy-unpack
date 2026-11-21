@@ -24,7 +24,7 @@ type wizard struct {
 	working bool
 
 	browse, detect, download, next, finish, back widget.Clickable
-	onDone func()
+	onDone                                       func()
 }
 
 func newWizard(st *state, onDone func()) *wizard {

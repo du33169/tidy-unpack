@@ -76,9 +76,10 @@ type mainWindow struct {
 	tasks    *tasks
 	home     *home
 	settings *settings
+	about    *about
 	wizard   *wizard
-	tab      int
-	nav      [2]widget.Clickable
+	tab      int // tabHome, tabSettings, tabAbout
+	nav      [3]widget.Clickable
 	accept   atomic.Bool // drops are accepted (no wizard / dialog)
 }
 
@@ -92,6 +93,7 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 	m.tasks = newTasks(m.st, m.host)
 	m.home = newHome(m.st, m.tasks, func() { m.tab = 1 })
 	m.settings = newSettings(m.st)
+	m.about = newAbout(m.st)
 	if openSettings {
 		m.tab = 1
 	}
@@ -172,8 +174,11 @@ func (m *mainWindow) layout(gtx C) D {
 				overlay := m.st.dragging() && !(m.tab == 0 && m.home.planner.empty())
 				return layout.Stack{}.Layout(gtx,
 					layout.Expanded(func(gtx C) D {
-						if m.tab == 1 {
+						switch m.tab {
+						case 1:
 							return m.settings.Layout(gtx, th)
+						case 2:
+							return m.about.Layout(gtx, th)
 						}
 						return m.home.Layout(gtx, th)
 					}),
@@ -248,6 +253,8 @@ func (m *mainWindow) rail(gtx C) D {
 			layout.Rigid(func(gtx C) D { return th.NavItem(gtx, &m.nav[0], icHome, T("Home"), m.tab == 0) }),
 			vgap(4),
 			layout.Rigid(func(gtx C) D { return th.NavItem(gtx, &m.nav[1], icSettings, T("Settings"), m.tab == 1) }),
+			vgap(4),
+			layout.Rigid(func(gtx C) D { return th.NavItem(gtx, &m.nav[2], icInfo, T("About"), m.tab == 2) }),
 			layout.Flexed(1, layout.Spacer{}.Layout),
 			layout.Rigid(func(gtx C) D {
 				return layout.Inset{Left: 10}.Layout(gtx, th.Small(T("Version {{.Version}}", "Version", Version)).Layout)
@@ -255,4 +262,3 @@ func (m *mainWindow) rail(gtx C) D {
 		)
 	})
 }
-

@@ -26,6 +26,7 @@ func mustIcon(data []byte) *widget.Icon {
 var (
 	icHome     = mustIcon(icons.ActionHome)
 	icSettings = mustIcon(icons.ActionSettings)
+	icInfo     = mustIcon(icons.ActionInfoOutline)
 	icFolder   = mustIcon(icons.FileFolder)
 	icFile     = mustIcon(icons.EditorInsertDriveFile)
 	icChevR    = mustIcon(icons.NavigationChevronRight)

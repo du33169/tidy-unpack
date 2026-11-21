@@ -36,7 +36,7 @@ type state struct {
 
 	pending atomic.Int32 // running background operations
 	drag    atomic.Int32 // number of files dragged over the window, 0 = none
-	posted  chan func()   // callbacks to run on the UI goroutine
+	posted  chan func()  // callbacks to run on the UI goroutine
 }
 
 func newState(cfg *config.Config, w *app.Window) *state {
