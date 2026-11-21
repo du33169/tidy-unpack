@@ -2,12 +2,15 @@ package ui
 
 import (
 	"fmt"
+	"image"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 
+	"gioui.org/app"
 	"gioui.org/font"
 	"gioui.org/io/key"
+	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
@@ -20,7 +23,7 @@ import (
 
 // modal is a dialog drawn above the window content.
 type modal interface {
-	layout(gtx C, th *Theme, bare bool) D
+	layout(gtx C, th *Theme) D
 	finished() bool
 	cancel() // answer "cancel" without user input (window closing)
 }
@@ -31,10 +34,8 @@ type modalHost struct {
 	mu     sync.Mutex
 	queue  []modal
 	inv    func()
+	raise  func() // bring the window to the front when a dialog appears (may be nil)
 	closed bool
-	// bare draws dialogs as the whole window content (task window) instead of
-	// a card over the dimmed page.
-	bare bool
 }
 
 func (h *modalHost) push(m modal) {
@@ -47,6 +48,15 @@ func (h *modalHost) push(m modal) {
 	h.queue = append(h.queue, m)
 	h.mu.Unlock()
 	h.inv()
+	if h.raise != nil {
+		h.raise()
+	}
+}
+
+// raiser brings w to the front (and restores it when minimised) without
+// blocking the caller: Perform waits for the window thread.
+func raiser(w *app.Window) func() {
+	return func() { go w.Perform(system.ActionRaise) }
 }
 
 // closeAll cancels queued dialogs and any future ones.
@@ -80,16 +90,6 @@ func (h *modalHost) Layout(gtx C, th *Theme, content layout.Widget) D {
 	if m == nil {
 		return content(gtx)
 	}
-	if h.bare {
-		return layout.UniformInset(22).Layout(gtx, func(gtx C) D {
-			gtx.Constraints.Min = gtx.Constraints.Max
-			d := m.layout(gtx, th, true)
-			if m.finished() {
-				h.inv()
-			}
-			return d
-		})
-	}
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Expanded(func(gtx C) D { return content(gtx.Disabled()) }),
 		layout.Expanded(func(gtx C) D {
@@ -99,7 +99,7 @@ func (h *modalHost) Layout(gtx C, th *Theme, content layout.Widget) D {
 		}),
 		layout.Stacked(func(gtx C) D {
 			return layout.UniformInset(20).Layout(gtx, func(gtx C) D {
-				d := m.layout(gtx, th, false)
+				d := m.layout(gtx, th)
 				if m.finished() {
 					h.inv()
 				}
@@ -122,11 +122,8 @@ func (a *answer[T]) finished() bool { return a.done.Load() }
 func (a *answer[T]) wait() T        { return <-a.ch }
 
 // dialogFrame draws the dialog card with a title and a button row.
-func dialogFrame(gtx C, th *Theme, bare bool, width unit.Dp, title, subtitle string, body layout.Widget, buttons ...layout.FlexChild) D {
+func dialogFrame(gtx C, th *Theme, width unit.Dp, title, subtitle string, body layout.Widget, buttons ...layout.FlexChild) D {
 	frame := func(gtx C, w layout.Widget) D {
-		if bare {
-			return w(gtx)
-		}
 		dw := min(gtx.Dp(width), gtx.Constraints.Max.X)
 		gtx.Constraints.Min.X, gtx.Constraints.Max.X = dw, dw
 		return surface(gtx, colSurface, colBorder, 12, layout.UniformInset(22), w)
@@ -145,10 +142,18 @@ func dialogFrame(gtx C, th *Theme, bare bool, width unit.Dp, title, subtitle str
 				return layout.Inset{Top: 4}.Layout(gtx, th.Muted(subtitle).Layout)
 			}),
 			vgap(16),
-			layout.Flexed(1, body),
-			vgap(18),
+			// the body keeps its natural height; the buttons follow directly
 			layout.Rigid(func(gtx C) D {
-				return layout.Flex{Spacing: layout.SpaceStart, Alignment: layout.Middle}.Layout(gtx, buttons...)
+				gtx.Constraints.Min.Y = 0
+				return body(gtx)
+			}),
+			layout.Rigid(func(gtx C) D {
+				if len(buttons) == 0 { // the body has its own button row
+					return D{}
+				}
+				return layout.Inset{Top: 18}.Layout(gtx, func(gtx C) D {
+					return layout.Flex{Spacing: layout.SpaceStart, Alignment: layout.Middle}.Layout(gtx, buttons...)
+				})
 			}),
 		)
 	})
@@ -184,7 +189,7 @@ func (h *modalHost) Password(name string, retry bool) (string, bool) {
 func (m *passwordModal) cancel()        { m.send(passwordReply{}) }
 func (m *passwordModal) finish(ok bool) { m.send(passwordReply{m.ed.Text(), ok}) }
 
-func (m *passwordModal) layout(gtx C, th *Theme, bare bool) D {
+func (m *passwordModal) layout(gtx C, th *Theme) D {
 	if !m.focused {
 		gtx.Execute(key.FocusCmd{Tag: &m.ed})
 		m.focused = true
@@ -204,19 +209,38 @@ func (m *passwordModal) layout(gtx C, th *Theme, bare bool) D {
 	if m.no.Clicked(gtx) {
 		m.finish(false)
 	}
-	sub := T("This archive is encrypted. Enter the password.")
-	if m.retry {
-		sub = T("Wrong password, please try again.")
-	}
-	if !bare {
-		gtx.Constraints.Max.Y = gtx.Dp(230)
-	}
-	return dialogFrame(gtx, th, bare, 420, T("Password required · {{.Name}}", "Name", m.name), sub,
-		func(gtx C) D { return th.Field(gtx, &m.ed, T("Password")) },
-		layout.Rigid(func(gtx C) D { return th.Button(gtx, &m.no, btnSecondary, T("Skip")) }),
-		hgap(8),
-		layout.Rigid(func(gtx C) D { return th.Button(gtx, &m.ok, btnPrimary, T("OK")) }),
-	)
+	// a single-line field; the retry hint shares the row with the buttons
+	return dialogFrame(gtx, th, 420, T("Password required · {{.Name}}", "Name", m.name),
+		T("This archive is encrypted. Enter the password."),
+		func(gtx C) D {
+			return col(gtx,
+				layout.Rigid(func(gtx C) D { return th.Field(gtx, &m.ed, T("Password")) }),
+				vgap(16),
+				layout.Rigid(func(gtx C) D {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx C) D {
+							// always claim the full width so the buttons sit at the right
+							full := D{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+							if !m.retry {
+								return full
+							}
+							d := row(gtx,
+								layout.Rigid(func(gtx C) D { return icon(gtx, icErr, colDanger, 16) }),
+								hgap(6),
+								layout.Flexed(1, th.Text(13, colDanger, T("Wrong password, please try again.")).Layout),
+							)
+							d.Size.X = full.Size.X
+							return d
+						}),
+						hgap(12),
+						layout.Rigid(func(gtx C) D { return th.Button(gtx, &m.no, btnSecondary, T("Cancel")) }),
+						hgap(8),
+						layout.Rigid(func(gtx C) D { return th.Button(gtx, &m.ok, btnPrimary, T("OK")) }),
+					)
+				}),
+			)
+		})
 }
 
 // ---- conflict -----------------------------------------------------------
@@ -256,17 +280,15 @@ func (h *modalHost) Conflict(target string) (config.Conflict, bool, bool) {
 
 func (m *conflictModal) cancel() { m.send(conflictReply{}) }
 
-func (m *conflictModal) layout(gtx C, th *Theme, bare bool) D {
+func (m *conflictModal) layout(gtx C, th *Theme) D {
 	if m.ok.Clicked(gtx) {
 		m.send(conflictReply{config.Conflict(m.choice.Value), m.all.Value, true})
 	}
 	if m.no.Clicked(gtx) {
 		m.cancel()
 	}
-	if !bare {
-		gtx.Constraints.Max.Y = gtx.Dp(420)
-	}
-	return dialogFrame(gtx, th, bare, 480, T("Destination already exists"), filepath.Base(m.target)+"  ·  "+filepath.Dir(m.target),
+	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(420))
+	return dialogFrame(gtx, th, 480, T("Destination already exists"), filepath.Base(m.target)+"  ·  "+filepath.Dir(m.target),
 		func(gtx C) D {
 			children := []layout.FlexChild{}
 			for _, c := range conflictChoices {

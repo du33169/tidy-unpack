@@ -32,7 +32,7 @@ func RunTask(cfg *config.Config, files []string, policy config.Policy) error {
 	w := new(app.Window)
 	th := NewTheme()
 	st := newState(cfg, w)
-	host := &modalHost{inv: w.Invalidate, bare: true}
+	host := &modalHost{inv: w.Invalidate, raise: raiser(w)}
 	t := newTasks(st, host)
 	var close widget.Clickable
 	var closeAt time.Time
@@ -45,6 +45,7 @@ func RunTask(cfg *config.Config, files []string, policy config.Policy) error {
 	} else {
 		w.Option(app.Title(appName), app.Size(600, 460), app.MinSize(480, 360))
 	}
+	w.Perform(system.ActionCenter)
 	start := func() {
 		if !choose {
 			started = true

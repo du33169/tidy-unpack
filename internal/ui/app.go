@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"gioui.org/app"
+	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -87,9 +88,10 @@ type mainWindow struct {
 func RunMain(cfg *config.Config, openSettings bool) error {
 	w := new(app.Window)
 	w.Option(app.Title(appName), app.Size(960, 720), app.MinSize(760, 560))
+	w.Perform(system.ActionCenter)
 	m := &mainWindow{th: NewTheme()}
 	m.st = newState(cfg, w)
-	m.host = &modalHost{inv: w.Invalidate}
+	m.host = &modalHost{inv: w.Invalidate, raise: raiser(w)}
 	m.tasks = newTasks(m.st, m.host)
 	m.home = newHome(m.st, m.tasks, func() { m.tab = 1 })
 	m.settings = newSettings(m.st)
