@@ -108,7 +108,7 @@ func TestRunPlanAppliesPreviewChoice(t *testing.T) {
 	keep := Keep{Archive: true, Levels: []bool{false, true}}
 	cfg := config.Default()
 	cfg.SevenZipPath = det.Path
-	r := NewRunner(Options{Config: cfg, Policy: config.PolicyFlatten, DestDir: out, Prompter: noPrompt{}})
+	r := NewRunner(Options{Config: cfg, Rule: config.RuleHere, DestDir: out, Prompter: noPrompt{}})
 	if _, err := r.RunPlan(context.Background(), set, Plan{Keep: &keep, ChainLen: len(an.Chain)}, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -30,8 +30,8 @@ type MenuItem struct {
 
 var MenuItems = []MenuItem{
 	{"01auto", i18n.M("Auto extract"), "auto"},
-	{"02archive", i18n.M("Extract into archive-name folder"), "archive"},
-	{"03flatten", i18n.M("Extract flattened"), "flatten"},
+	{"02parent", i18n.M("Extract and create parent folder"), "parent"},
+	{"03here", i18n.M("Extract here"), "here"},
 	{"04ask", i18n.M("Choose how to extract…"), "ask"},
 }
 

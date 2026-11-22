@@ -24,47 +24,57 @@ import (
 // wrapper levels, a mode switch, and a tree of the result at the actual
 // destination. It is shared by the home page and the "choose" window.
 
+// planMode is a config.Action offered for the archive's content shape (the
+// same choices, names and meaning as in the settings, without "ask"), or
+// modeCustom for a hand-picked set of levels. There is no "Auto" mode here:
+// the auto extraction rule only picks the initial selection.
 type planMode string
 
-const (
-	modeArchive planMode = "archive"
-	modeContent planMode = "content"
-	modeFlatten planMode = "flatten"
-	modeCustom  planMode = "custom"
-)
+const modeCustom planMode = "custom"
 
-// There is no "Auto" mode here: the configured strategy only picks the
-// initial selection, which is always one of these concrete modes
-// (auto: single file → Flatten, single / nested folder → Content folder,
-// multiple items → Archive-name folder).
-var planModes = []segment{
-	{string(modeArchive), M("Archive-name folder")},
-	{string(modeContent), M("Content folder")},
-	{string(modeFlatten), M("Flatten")},
-	{string(modeCustom), M("Custom")},
+// planModes lists the modes for an analysed archive (nil: not read yet).
+func planModes(an *engine.Analysis) []planMode {
+	shape := config.ShapeMultiple // parent / here / custom: offered for every shape
+	if an != nil {
+		shape = an.Shape
+	}
+	var ms []planMode
+	for _, a := range config.ActionsFor(shape) {
+		if a != config.ActAsk {
+			ms = append(ms, planMode(a))
+		}
+	}
+	return append(ms, modeCustom)
 }
 
 func modeKeep(m planMode, an *engine.Analysis) (engine.Keep, bool) {
-	n := len(an.Chain)
-	switch m {
-	case modeArchive:
-		return engine.KeepFor(config.ActArchive, n), true
-	case modeContent: // only meaningful when there are wrapper folders
-		return engine.KeepFor(config.ActContentTop, n), n > 0
-	case modeFlatten:
-		return engine.KeepFor(config.ActFlatten, n), true
+	a := config.Action(m)
+	if an == nil || m == modeCustom || a == config.ActAsk || !config.ValidAction(an.Shape, a) {
+		return engine.Keep{}, false
 	}
-	return engine.Keep{}, false
+	return engine.KeepFor(a, len(an.Chain)), true
 }
 
 // matchMode names a Keep; prefer keeps the current mode if it still matches.
 func matchMode(k engine.Keep, an *engine.Analysis, prefer planMode) planMode {
-	for _, m := range []planMode{prefer, modeArchive, modeContent, modeFlatten} {
+	for _, m := range append([]planMode{prefer}, planModes(an)...) {
 		if mk, ok := modeKeep(m, an); ok && mk.Equal(k) {
 			return m
 		}
 	}
 	return modeCustom
+}
+
+// modeLabel is the English label of a mode (translate with T).
+func modeLabel(m planMode, an *engine.Analysis) string {
+	if m == modeCustom {
+		return M("Custom")
+	}
+	shape := config.ShapeMultiple
+	if an != nil {
+		shape = an.Shape
+	}
+	return config.ActionLabel(shape, config.Action(m))
 }
 
 type planItem struct {
@@ -109,11 +119,11 @@ func (it *planItem) setKeep(k engine.Keep) {
 }
 
 type planner struct {
-	st     *state
-	policy config.Policy // decides the initial layout of new archives
-	items  []*planItem
-	cur    int
-	dest   string // "" = next to each archive
+	st    *state
+	rule  config.Rule // decides the initial layout of new archives
+	items []*planItem
+	cur   int
+	dest  string // "" = next to each archive
 
 	mode     widget.Enum
 	del      widget.Bool
@@ -127,8 +137,8 @@ type planner struct {
 	compact   bool // hide the add / clear buttons (choose window)
 }
 
-func newPlanner(st *state, policy config.Policy) *planner {
-	p := &planner{st: st, policy: policy, busySlot: make(chan struct{}, 2)}
+func newPlanner(st *state, rule config.Rule) *planner {
+	p := &planner{st: st, rule: rule, busySlot: make(chan struct{}, 2)}
 	p.files.Axis = layout.Vertical
 	p.del.Value = st.cfg.DeleteOriginal
 	return p
@@ -209,13 +219,13 @@ func (p *planner) inspected(it *planItem, an engine.Analysis, err error) {
 		it.level[n] = i + 1
 		it.src.expand(n)
 	}
-	act := p.st.cfg.Resolve(p.policy, an.Shape)
+	act := p.st.cfg.Resolve(p.rule, an.Shape)
 	if act == config.ActAsk {
-		act = config.AutoAction(an.Shape)
+		act = config.DefaultAction(an.Shape)
 	}
 	k := engine.KeepFor(act, len(an.Chain))
 	it.setKeep(k)
-	it.mode = matchMode(k, &an, modeArchive)
+	it.mode = matchMode(k, &an, planMode(act))
 }
 
 func (p *planner) removeAt(i int) {
@@ -500,21 +510,12 @@ func (p *planner) fileRow(gtx C, th *Theme, i int) D {
 					if it.an == nil {
 						return D{}
 					}
-					return layout.Inset{Right: 6}.Layout(gtx, th.Small(T(modeLabel(it.mode))).Layout)
+					return layout.Inset{Right: 6}.Layout(gtx, th.Small(T(modeLabel(it.mode, it.an))).Layout)
 				}),
 				layout.Rigid(func(gtx C) D { return th.IconButton(gtx, &it.remove, icClose, 16) }),
 			)
 		})
 	})
-}
-
-func modeLabel(m planMode) string {
-	for _, s := range planModes {
-		if s.Key == string(m) {
-			return s.Label
-		}
-	}
-	return ""
 }
 
 func (p *planner) detail(gtx C, th *Theme) D {
@@ -534,11 +535,8 @@ func (p *planner) detail(gtx C, th *Theme) D {
 							gtx = gtx.Disabled()
 						}
 						var segs []segment
-						for _, s := range planModes {
-							if s.Key == string(modeContent) && (it.an == nil || len(it.an.Chain) == 0) {
-								continue // no content folder to keep
-							}
-							segs = append(segs, segment{s.Key, T(s.Label)})
+						for _, m := range planModes(it.an) {
+							segs = append(segs, segment{string(m), T(modeLabel(m, it.an))})
 						}
 						return th.Segmented(gtx, &p.mode, segs)
 					}),
@@ -563,7 +561,7 @@ func (p *planner) detail(gtx C, th *Theme) D {
 						return col(gtx,
 							layout.Rigid(th.Text(13, colDanger, it.err).Layout),
 							vgap(6),
-							layout.Rigid(th.Small(T("It is extracted with the configured strategy.")).Layout),
+							layout.Rigid(th.Small(T("It is extracted with the auto extraction rule.")).Layout),
 						)
 					})
 				case it.an == nil:

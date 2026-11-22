@@ -115,18 +115,18 @@ func KeepFor(act config.Action, chainLen int) Keep {
 		}
 	}
 	switch act {
-	case config.ActArchive:
+	case config.ActParent:
 		k.Archive = true
 		set(true)
-	case config.ActContent:
+	case config.ActHere:
 		set(true)
-	case config.ActArchiveFlatten:
+	case config.ActParentOnly:
 		k.Archive = true
-	case config.ActContentTop:
+	case config.ActTopOnly:
 		if chainLen > 0 {
 			k.Levels[0] = true
 		}
-	case config.ActFlatten, config.ActAsk:
+	case config.ActNoFolders, config.ActAsk:
 	}
 	return k
 }

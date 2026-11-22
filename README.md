@@ -22,12 +22,12 @@ project (`GOMODCACHE=%PIXI_PROJECT_ROOT%\.cache\go\pkg\mod`, `GOCACHE=...`) or t
 ```
 tidy-unpack                       open the main window (wizard on first run)
 tidy-unpack --settings            open on the settings page
-tidy-unpack [--mode M] FILE...    extract; M = config (default) | auto | archive | flatten | ask
+tidy-unpack [--mode M] FILE...    extract; M = auto (default, follow the auto extraction rule) | default | parent | here | ask
 tidy-unpack --config PATH         use another settings file (default: tidy-unpack.json next to the exe)
 ```
 
 ## Layout
-- `internal/config` – settings, policies, per-shape actions
+- `internal/config` – settings, auto extraction rules, per-shape actions
 - `internal/archive` – clean base names, multi-volume sets, tar wrappers
 - `internal/sevenzip` – 7z detection (PATH → registry → C:\Program Files) and extraction
 - `internal/engine` – staging → classify → keep/drop wrapper levels → place (conflicts) → recycle originals

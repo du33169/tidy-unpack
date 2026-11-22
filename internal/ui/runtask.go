@@ -11,11 +11,11 @@ import (
 
 // ---- task window (command line / context menu) -------------------------
 
-// needsChoice reports whether the policy can lead to "ask" for some content
+// needsChoice reports whether the rule can lead to "ask" for some content
 // shape; then the archives are previewed in the planner first.
-func needsChoice(cfg *config.Config, policy config.Policy) bool {
+func needsChoice(cfg *config.Config, rule config.Rule) bool {
 	for _, s := range []config.Shape{config.ShapeSingleFile, config.ShapeSingleDir, config.ShapeNested, config.ShapeMultiple} {
-		if cfg.Resolve(policy, s) == config.ActAsk {
+		if cfg.Resolve(rule, s) == config.ActAsk {
 			return true
 		}
 	}
@@ -25,7 +25,7 @@ func needsChoice(cfg *config.Config, policy config.Policy) bool {
 // RunTask extracts the given files in a compact window. When the user has to
 // choose the layout it shows the same planner as the home page first, and the
 // wizard before anything else if 7-Zip is not configured.
-func RunTask(cfg *config.Config, files []string, policy config.Policy) error {
+func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 	w := new(app.Window)
 	th := NewTheme()
 	st := newState(cfg, w)
@@ -36,7 +36,7 @@ func RunTask(cfg *config.Config, files []string, policy config.Policy) error {
 	started := false
 	var plan *planner
 
-	choose := needsChoice(cfg, policy)
+	choose := needsChoice(cfg, rule)
 	if choose {
 		w.Option(app.Title(appName), app.Size(880, 640), app.MinSize(640, 480))
 	} else {
@@ -46,16 +46,16 @@ func RunTask(cfg *config.Config, files []string, policy config.Policy) error {
 	start := func() {
 		if !choose {
 			started = true
-			t.Add(files, policy, "")
+			t.Add(files, rule, "")
 			return
 		}
-		plan = newPlanner(st, policy)
+		plan = newPlanner(st, rule)
 		plan.compact = true
 		plan.onExtract = func(items []*planItem, dest string, del bool) {
 			sets, plans := jobsFor(items, del)
 			plan = nil
 			started = true
-			t.AddPlanned(sets, plans, policy, dest)
+			t.AddPlanned(sets, plans, rule, dest)
 		}
 		plan.Add(files)
 	}

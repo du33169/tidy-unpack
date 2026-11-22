@@ -6,7 +6,9 @@
 //	tidy-unpack --install-menu           register the Explorer context menu
 //	tidy-unpack --uninstall-menu         remove it
 //
-// Modes: config (default, follow settings), auto, archive, flatten, ask.
+// Modes: auto (default: follow the auto extraction rule in the settings),
+// or one rule for this run: default, parent (create parent folder),
+// here (extract here), ask.
 package main
 
 import (
@@ -26,7 +28,7 @@ import (
 var version = "dev"
 
 func main() {
-	mode := flag.String("mode", "config", "extraction mode: config|auto|archive|flatten|ask")
+	mode := flag.String("mode", "auto", "extraction mode: auto (follow the settings)|default|parent|here|ask")
 	cfgPath := flag.String("config", config.DefaultPath(), "path of the settings file")
 	openSettings := flag.Bool("settings", false, "open the window on the settings page")
 	install := flag.Bool("install-menu", false, "register the Explorer context menu and exit")
@@ -58,7 +60,7 @@ func main() {
 			zenity.Title("Tidy Unpack"))
 	}
 
-	policy, ok := parseMode(*mode, cfg)
+	rule, ok := parseMode(*mode, cfg)
 	if !ok {
 		fmt.Fprintf(os.Stderr, "unknown mode %q\n", *mode)
 		os.Exit(2)
@@ -70,7 +72,7 @@ func main() {
 		if len(files) == 0 {
 			err = ui.RunMain(cfg, *openSettings)
 		} else {
-			err = ui.RunTask(cfg, files, policy)
+			err = ui.RunTask(cfg, files, rule)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -81,18 +83,14 @@ func main() {
 	app.Main()
 }
 
-func parseMode(m string, cfg *config.Config) (config.Policy, bool) {
+func parseMode(m string, cfg *config.Config) (config.Rule, bool) {
 	switch m {
-	case "", "config":
-		return cfg.Policy, true
-	case "auto":
-		return config.PolicyAuto, true
-	case "archive":
-		return config.PolicyKeepArchive, true
-	case "flatten":
-		return config.PolicyFlatten, true
-	case "ask":
-		return config.PolicyAsk, true
+	case "", "auto":
+		return cfg.Rule, true
+	}
+	switch r := config.Rule(m); r {
+	case config.RuleDefault, config.RuleParent, config.RuleHere, config.RuleAsk:
+		return r, true
 	}
 	return "", false
 }

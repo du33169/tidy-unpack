@@ -52,8 +52,8 @@ type Reporter func(stage string, pct int)
 // Options for one batch.
 type Options struct {
 	Config   *config.Config
-	Policy   config.Policy // usually Config.Policy, overridden by --mode
-	DestDir  string        // where results go; "" = next to each archive
+	Rule     config.Rule // usually Config.Rule, overridden by --mode
+	DestDir  string      // where results go; "" = next to each archive
 	Prompter Prompter
 }
 
@@ -79,7 +79,7 @@ type Plan struct {
 	Password       string
 }
 
-// Run extracts one archive set using the configured policy.
+// Run extracts one archive set using the configured rule.
 func (r *Runner) Run(ctx context.Context, set archive.Set, report Reporter) (Result, error) {
 	return r.RunPlan(ctx, set, Plan{}, report)
 }
@@ -156,7 +156,7 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 	}
 
 	// 4. decide
-	act := cfg.Resolve(r.opt.Policy, an.Shape)
+	act := cfg.Resolve(r.opt.Rule, an.Shape)
 	deleteOrig := cfg.DeleteOriginal
 	if plan.DeleteOriginal != nil {
 		deleteOrig = *plan.DeleteOriginal
@@ -170,7 +170,7 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 			ArchiveName:    name,
 			DestDir:        dest,
 			Analysis:       an,
-			Initial:        KeepFor(config.AutoAction(an.Shape), len(an.Chain)),
+			Initial:        KeepFor(config.DefaultAction(an.Shape), len(an.Chain)),
 			DeleteOriginal: deleteOrig,
 		}
 		var ok bool

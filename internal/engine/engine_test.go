@@ -60,11 +60,11 @@ func TestAnalyze(t *testing.T) {
 func TestComponents(t *testing.T) {
 	chain := []string{"A", "B", "C"}
 	cases := map[config.Action]string{
-		config.ActArchive:        "x/A/B/C",
-		config.ActContent:        "A/B/C",
-		config.ActFlatten:        "",
-		config.ActArchiveFlatten: "x",
-		config.ActContentTop:     "A",
+		config.ActParent:     "x/A/B/C",
+		config.ActHere:       "A/B/C",
+		config.ActNoFolders:  "",
+		config.ActParentOnly: "x",
+		config.ActTopOnly:    "A",
 	}
 	for act, want := range cases {
 		got := strings.Join(KeepFor(act, len(chain)).Components("x", chain), "/")
@@ -105,23 +105,27 @@ func TestRunEndToEnd(t *testing.T) {
 		t.Skip("7-Zip not installed")
 	}
 	type tc struct {
-		name   string
-		files  []string
-		policy config.Policy
-		want   []string
+		name  string
+		files []string
+		rule  config.Rule
+		want  []string
 	}
 	cases := []tc{
-		{"nested-auto", []string{"A/B/x.txt", "A/B/y/z.txt"}, config.PolicyAuto,
+		{"nested-default", []string{"A/B/x.txt", "A/B/y/z.txt"}, config.RuleDefault,
 			[]string{"A/", "A/x.txt", "A/y/", "A/y/z.txt"}},
-		{"single-dir-auto", []string{"A/x.txt", "A/y.txt"}, config.PolicyAuto,
+		{"single-dir-default", []string{"A/x.txt", "A/y.txt"}, config.RuleDefault,
 			[]string{"A/", "A/x.txt", "A/y.txt"}},
-		{"single-file-auto", []string{"f.txt"}, config.PolicyAuto, []string{"f.txt"}},
-		{"multi-auto", []string{"a.txt", "b.txt"}, config.PolicyAuto,
+		{"single-file-default", []string{"f.txt"}, config.RuleDefault, []string{"f.txt"}},
+		{"multi-default", []string{"a.txt", "b.txt"}, config.RuleDefault,
 			[]string{"pkg/", "pkg/a.txt", "pkg/b.txt"}},
-		{"nested-keep", []string{"A/B/x.txt"}, config.PolicyKeepArchive,
+		{"nested-keep", []string{"A/B/x.txt"}, config.RuleParent,
 			[]string{"pkg/", "pkg/A/", "pkg/A/B/", "pkg/A/B/x.txt"}},
-		{"nested-flatten", []string{"A/B/x.txt", "A/B/w.txt"}, config.PolicyFlatten,
-			[]string{"w.txt", "x.txt"}},
+		{"nested-extract-here", []string{"A/B/x.txt", "A/B/w.txt"}, config.RuleHere,
+			[]string{"A/", "A/B/", "A/B/w.txt", "A/B/x.txt"}},
+		{"single-dir-extract-here", []string{"A/x.txt"}, config.RuleHere,
+			[]string{"A/", "A/x.txt"}},
+		{"multi-extract-here", []string{"a.txt", "b.txt"}, config.RuleHere,
+			[]string{"a.txt", "b.txt"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -134,7 +138,7 @@ func TestRunEndToEnd(t *testing.T) {
 			}
 			cfg := config.Default()
 			cfg.SevenZipPath = det.Path
-			r := NewRunner(Options{Config: cfg, Policy: c.policy, Prompter: noPrompt{}})
+			r := NewRunner(Options{Config: cfg, Rule: c.rule, Prompter: noPrompt{}})
 			if _, err := r.Run(context.Background(), archive.Resolve([]string{arc})[0], nil); err != nil {
 				t.Fatal(err)
 			}
@@ -162,7 +166,7 @@ func TestRunEndToEnd(t *testing.T) {
 		cfg := config.Default()
 		cfg.SevenZipPath = det.Path
 		cfg.Conflict = config.ConflictRename
-		r := NewRunner(Options{Config: cfg, Policy: config.PolicyAuto, Prompter: noPrompt{}})
+		r := NewRunner(Options{Config: cfg, Rule: config.RuleDefault, Prompter: noPrompt{}})
 		if _, err := r.Run(context.Background(), archive.Resolve([]string{gz})[0], nil); err != nil {
 			t.Fatal(err)
 		}
@@ -207,7 +211,7 @@ func TestPasswordRetry(t *testing.T) {
 		cfg := config.Default()
 		cfg.SevenZipPath = det.Path
 		asked := 0
-		r := NewRunner(Options{Config: cfg, Policy: config.PolicyAuto, Prompter: pwPrompt{asked: &asked}})
+		r := NewRunner(Options{Config: cfg, Rule: config.RuleDefault, Prompter: pwPrompt{asked: &asked}})
 		if _, err := r.Run(context.Background(), archive.Resolve([]string{arc})[0], nil); err != nil {
 			t.Fatalf("%s: %v", ext, err)
 		}

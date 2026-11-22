@@ -263,10 +263,10 @@ var conflictChoices = []struct {
 	c           config.Conflict
 	label, desc string
 }{
-	{config.ConflictRename, M("Rename automatically"), M("Keep the existing item; name the new one \"name (1)\"")},
+	{config.ConflictRename, M("Rename the new one"), M("Keep the existing item; name the new one \"name (1)\"")},
 	{config.ConflictOverwrite, M("Merge and overwrite"), M("Merge into the existing folder; files with the same name are replaced")},
 	{config.ConflictSkip, M("Merge and skip"), M("Merge into the existing folder; existing files are kept")},
-	{config.ConflictReplace, M("Replace"), M("Move the existing item to the Recycle Bin, then put the new one")},
+	{config.ConflictReplace, M("Delete and replace"), M("Move the existing item to the Recycle Bin, then put the new one")},
 }
 
 func (h *modalHost) Conflict(target string) (config.Conflict, bool, bool) {

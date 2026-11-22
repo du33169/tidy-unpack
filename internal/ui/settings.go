@@ -2,6 +2,7 @@ package ui
 
 import (
 	"gioui.org/layout"
+	"gioui.org/text"
 	"gioui.org/widget"
 	"github.com/ncruces/zenity"
 
@@ -17,7 +18,7 @@ type settings struct {
 	lang           widget.Enum
 	path           widget.Editor
 	browse, detect widget.Clickable
-	policy         widget.Enum
+	rule           widget.Enum
 	shapes         [4]widget.Enum
 	shown          [4]widget.Enum // read-only display of the effective action
 	conflict       widget.Enum
@@ -28,54 +29,79 @@ type settings struct {
 	pathSynced     string
 }
 
-var policyChoices = []struct {
-	p           config.Policy
+var ruleChoices = []struct {
+	r           config.Rule
 	label, desc string
 }{
-	{config.PolicyAuto, M("Auto"), M("Single file or single folder: drop extra wrappers. Nested folders: keep only the top content folder. Multiple items: put them in a folder named after the archive.")},
-	{config.PolicyKeepArchive, M("Archive folder"), M("Everything goes into a folder named after the archive; content is kept as is")},
-	{config.PolicyFlatten, M("Flatten"), M("Drop every single-folder wrapper; content goes straight into the destination")},
-	{config.PolicyAsk, M("Ask"), M("Show the content tree every time and choose which levels to keep")},
-	{config.PolicyCustom, M("Per content type"), M("Configure the four content types below")},
+	{config.RuleDefault, M("Default"), M("Pick the tidiest result for each kind of content")},
+	{config.RuleParent, M("Create parent folder"), M("Always put the content into a new folder named after the archive")},
+	{config.RuleHere, M("Extract here"), M("Put the content straight into the destination as it is, without a parent folder")},
+	{config.RuleAsk, M("Ask every time"), M("Show the content tree every time and choose which levels to keep")},
+	{config.RulePerType, M("Set per type"), M("Configure the four content types below")},
 }
 
-func policyDesc(p string) string {
-	for _, c := range policyChoices {
-		if string(c.p) == p {
+func ruleDesc(r string) string {
+	for _, c := range ruleChoices {
+		if string(c.r) == r {
 			return T(c.desc)
 		}
 	}
 	return ""
 }
 
+// withExample appends "· Example: …" to a description, on the same line.
+func withExample(desc, example string) string {
+	if example == "" {
+		return desc
+	}
+	return desc + "  ·  " + T("Example: {{.Example}}", "Example", example)
+}
+
+// shapeDesc is the description of action a for a content type, with the result for x.zip.
+func shapeDesc(shape config.Shape, a config.Action) string {
+	d := config.ActionDesc(shape, a)
+	if d == "" {
+		return ""
+	}
+	return withExample(T(d), config.ActionResult(shape, a))
+}
+
 func conflictDesc(v string) string {
 	for _, c := range conflictSettingChoices {
 		if string(c.c) == v {
-			return T(c.desc)
+			ex := ""
+			if c.example != "" {
+				ex = T(c.example)
+			}
+			return withExample(T(c.desc), ex)
 		}
 	}
 	return ""
 }
 
 var shapeInfo = []struct {
-	s           config.Shape
-	title, hint string
+	s     config.Shape
+	title string
 }{
-	{config.ShapeSingleFile, M("Content is a single file"), "x.zip → file.txt"},
-	{config.ShapeSingleDir, M("Content is a single folder"), "x.zip → A/{…}"},
-	{config.ShapeNested, M("Content is nested folders"), "x.zip → A/B/…/{…}"},
-	{config.ShapeMultiple, M("Content is multiple files or folders"), "x.zip → {a, b, C/}"},
+	{config.ShapeSingleFile, M("Content is a single file")},
+	{config.ShapeSingleDir, M("Content is a single folder")},
+	{config.ShapeNested, M("Content is a chain of nested folders")},
+	{config.ShapeMultiple, M("Content is multiple files or folders")},
 }
 
 var conflictSettingChoices = []struct {
-	c           config.Conflict
-	label, desc string
+	c                    config.Conflict
+	label, desc, example string
 }{
-	{config.ConflictAsk, M("Ask"), M("Let me choose on each conflict")},
-	{config.ConflictRename, M("Rename"), M("Keep the existing item; name the new one \"name (1)\"")},
-	{config.ConflictOverwrite, M("Overwrite"), M("Merge into the existing folder; files with the same name are replaced")},
-	{config.ConflictSkip, M("Skip"), M("Merge into the existing folder; existing files are kept")},
-	{config.ConflictReplace, M("Replace"), M("Move the existing item to the Recycle Bin, then put the new one")},
+	{config.ConflictAsk, M("Ask every time"), M("Let me choose on each conflict"), ""},
+	{config.ConflictRename, M("Rename the new one"), M("Keep the existing item; name the new one \"name (1)\""),
+		M("x exists → the new content goes to x (1)")},
+	{config.ConflictOverwrite, M("Merge and overwrite"), M("Merge into the existing folder; files with the same name are replaced"),
+		M("x/a.txt exists → replaced by the new a.txt; other files in x are kept")},
+	{config.ConflictSkip, M("Merge and skip"), M("Merge into the existing folder; existing files are kept"),
+		M("x/a.txt exists → the old one is kept; the other new files are added to x")},
+	{config.ConflictReplace, M("Delete and replace"), M("Move the existing item to the Recycle Bin, then put the new one"),
+		M("x exists → the old x goes to the Recycle Bin and the new x takes its place")},
 }
 
 func newSettings(st *state) *settings {
@@ -95,7 +121,7 @@ func (s *settings) load() {
 	}
 	s.path.SetText(c.SevenZipPath)
 	s.pathSynced = c.SevenZipPath
-	s.policy.Value = string(c.Policy)
+	s.rule.Value = string(c.Rule)
 	for i, si := range shapeInfo {
 		s.shapes[i].Value = string(*c.ShapeAction(si.s))
 	}
@@ -150,8 +176,8 @@ func (s *settings) update(gtx C) {
 			}
 		})
 	}
-	if s.policy.Update(gtx) {
-		c.Policy = config.Policy(s.policy.Value)
+	if s.rule.Update(gtx) {
+		c.Rule = config.Rule(s.rule.Value)
 		changed = true
 	}
 	for i, si := range shapeInfo {
@@ -186,7 +212,7 @@ func (s *settings) update(gtx C) {
 
 func (s *settings) Layout(gtx C, th *Theme) D {
 	s.update(gtx)
-	custom := s.policy.Value == string(config.PolicyCustom)
+	custom := s.rule.Value == string(config.RulePerType)
 
 	sections := []layout.Widget{
 		func(gtx C) D {
@@ -208,122 +234,9 @@ func (s *settings) Layout(gtx C, th *Theme) D {
 				return th.SegmentedRow(gtx, th.Heading(T("Language")).Layout, &s.lang, segs, "")
 			})
 		},
-		// 7-Zip
-		func(gtx C) D {
-			return Card(gtx, func(gtx C) D {
-				ver, szErr, _ := s.st.status()
-				return col(gtx,
-					layout.Rigid(func(gtx C) D {
-						return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
-							layout.Rigid(th.Heading("7-Zip").Layout),
-							hgap(12),
-							layout.Flexed(1, func(gtx C) D {
-								l := th.Text(12.5, colSuccess, T("Ready · version {{.Version}}", "Version", ver))
-								if ver == "" {
-									l = th.Text(12.5, colWarn, T("Not usable")+" · "+szErr)
-								}
-								l.MaxLines = 1
-								l.Truncator = "…"
-								return l.Layout(gtx)
-							}),
-						)
-					}),
-					vgap(12),
-					layout.Rigid(func(gtx C) D {
-						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1, func(gtx C) D { return th.Field(gtx, &s.path, T("Path of 7z.exe")) }),
-							hgap(8),
-							layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.browse, btnSecondary, T("Browse…")) }),
-							hgap(6),
-							layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.detect, btnSecondary, T("Detect")) }),
-						)
-					}),
-				)
-			})
-		},
-		// Explorer context menu
-		func(gtx C) D {
-			return Card(gtx, func(gtx C) D {
-				return col(gtx,
-					layout.Rigid(func(gtx C) D {
-						return row(gtx,
-							layout.Flexed(1, th.Heading(T("Explorer context menu")).Layout),
-							hgap(12),
-							layout.Rigid(func(gtx C) D {
-								if s.st.busy() {
-									gtx = gtx.Disabled()
-								}
-								return th.Switch(gtx, &s.menu)
-							}),
-						)
-					}),
-					vgap(4),
-					layout.Rigid(th.Muted(T("For the current user (HKCU), no administrator rights needed")).Layout),
-					layout.Rigid(func(gtx C) D {
-						if s.menuErr == "" {
-							return D{}
-						}
-						return layout.Inset{Top: 6}.Layout(gtx, th.Text(12, colDanger, s.menuErr).Layout)
-					}),
-				)
-			})
-		},
-		// global policy
-		func(gtx C) D {
-			return Card(gtx, func(gtx C) D {
-				segs := make([]segment, len(policyChoices))
-				for i, p := range policyChoices {
-					segs[i] = segment{string(p.p), T(p.label)}
-				}
-				return th.SegmentedRow(gtx, th.Heading(T("Extraction strategy")).Layout,
-					&s.policy, segs, policyDesc(s.policy.Value))
-			})
-		},
-		// per shape
-		func(gtx C) D {
-			return Card(gtx, func(gtx C) D {
-				desc := T("Used when the strategy is \"Per content type\".")
-				if !custom {
-					desc = T("Decided by the current strategy; the effective choice is shown.")
-				}
-				children := []layout.FlexChild{
-					layout.Rigid(th.Heading(T("Per content type")).Layout),
-					vgap(4),
-					layout.Rigid(th.Small(desc).Layout),
-				}
-				for i, si := range shapeInfo {
-					i, si := i, si
-					children = append(children, vgap(14), layout.Rigid(func(gtx C) D {
-						return s.shapeGroup(gtx, th, i, si.s, T(si.title), si.hint, custom)
-					}))
-				}
-				return col(gtx, children...)
-			})
-		},
-		// conflicts
-		func(gtx C) D {
-			return Card(gtx, func(gtx C) D {
-				segs := make([]segment, len(conflictSettingChoices))
-				for i, c := range conflictSettingChoices {
-					segs[i] = segment{string(c.c), T(c.label)}
-				}
-				return th.SegmentedRow(gtx, th.Heading(T("When the destination exists")).Layout,
-					&s.conflict, segs, conflictDesc(s.conflict.Value))
-			})
-		},
-		// other
-		func(gtx C) D {
-			return Card(gtx, func(gtx C) D {
-				return col(gtx,
-					layout.Rigid(th.Heading(T("General")).Layout),
-					vgap(12),
-					layout.Rigid(func(gtx C) D {
-						return th.SwitchRow(gtx, &s.del, T("Delete the original archive after extraction"),
-							T("Moved to the Recycle Bin; all volumes of a split archive are deleted"))
-					}),
-				)
-			})
-		},
+		func(gtx C) D { return s.integrationCard(gtx, th) },
+		func(gtx C) D { return s.extractionCard(gtx, th, custom) },
+		func(gtx C) D { return s.behaviorCard(gtx, th) },
 		func(gtx C) D {
 			s.st.mu.Lock()
 			saveErr := s.st.saveErr
@@ -343,12 +256,170 @@ func (s *settings) Layout(gtx C, th *Theme) D {
 	})
 }
 
+// labeledDivider is a hairline with a small label in the middle.
+func labeledDivider(gtx C, th *Theme, label string) D {
+	line := func(gtx C) D {
+		return layout.Center.Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return Divider(gtx)
+		})
+	}
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, line),
+		hgap(10),
+		layout.Rigid(th.Text(12, colMuted, label).Layout),
+		hgap(10),
+		layout.Flexed(1, line),
+	)
+}
+
+// cardSections is a card with a heading and items separated by dividers.
+func cardSections(gtx C, th *Theme, heading string, items ...layout.Widget) D {
+	return Card(gtx, func(gtx C) D {
+		children := []layout.FlexChild{layout.Rigid(th.Heading(heading).Layout)}
+		for i, w := range items {
+			if i > 0 {
+				children = append(children, vgap(16), layout.Rigid(Divider))
+			}
+			children = append(children, vgap(16), layout.Rigid(w))
+		}
+		return col(gtx, children...)
+	})
+}
+
+// integrationCard: 7-Zip and the Explorer context menu.
+func (s *settings) integrationCard(gtx C, th *Theme) D {
+	return cardSections(gtx, th, T("Integration"),
+		func(gtx C) D {
+			ver, szErr, _ := s.st.status()
+			return col(gtx,
+				layout.Rigid(func(gtx C) D {
+					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(th.Subheading("7-Zip").Layout),
+						hgap(12),
+						layout.Flexed(1, func(gtx C) D {
+							l := th.Text(12.5, colSuccess, T("Ready · version {{.Version}}", "Version", ver))
+							if ver == "" {
+								l = th.Text(12.5, colWarn, T("Not usable")+" · "+szErr)
+							}
+							l.MaxLines = 1
+							l.Truncator = "…"
+							return l.Layout(gtx)
+						}),
+					)
+				}),
+				vgap(10),
+				layout.Rigid(func(gtx C) D {
+					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx C) D { return th.Field(gtx, &s.path, T("Path of 7z.exe")) }),
+						hgap(8),
+						layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.browse, btnSecondary, T("Browse…")) }),
+						hgap(6),
+						layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.detect, btnSecondary, T("Detect")) }),
+					)
+				}),
+			)
+		},
+		func(gtx C) D {
+			return col(gtx,
+				layout.Rigid(func(gtx C) D {
+					return row(gtx,
+						layout.Flexed(1, th.Subheading(T("Explorer context menu")).Layout),
+						hgap(12),
+						layout.Rigid(func(gtx C) D {
+							if s.st.busy() {
+								gtx = gtx.Disabled()
+							}
+							return th.Switch(gtx, &s.menu)
+						}),
+					)
+				}),
+				vgap(4),
+				layout.Rigid(th.Muted(T("For the current user (HKCU), no administrator rights needed")).Layout),
+				layout.Rigid(func(gtx C) D {
+					if s.menuErr == "" {
+						return D{}
+					}
+					return layout.Inset{Top: 6}.Layout(gtx, th.Text(12, colDanger, s.menuErr).Layout)
+				}),
+			)
+		},
+	)
+}
+
+// extractionCard: the auto extraction rule and the per-content-type actions.
+// The per-type part is introduced by a divider with a centered label, so it
+// reads as a section of the card rather than another option.
+func (s *settings) extractionCard(gtx C, th *Theme, custom bool) D {
+	return Card(gtx, func(gtx C) D {
+		segs := make([]segment, len(ruleChoices))
+		for i, r := range ruleChoices {
+			segs[i] = segment{string(r.r), T(r.label)}
+		}
+		desc := T("Used when the auto extraction rule is \"Set per type\".")
+		if !custom {
+			desc = T("Decided by the current rule; the effective choice is shown.")
+		}
+		children := []layout.FlexChild{
+			layout.Rigid(th.Heading(T("Extraction")).Layout),
+			vgap(16),
+			layout.Rigid(func(gtx C) D {
+				return th.SegmentedRow(gtx, th.Subheading(T("Auto extraction rule")).Layout,
+					&s.rule, segs, ruleDesc(s.rule.Value))
+			}),
+			vgap(20),
+			layout.Rigid(func(gtx C) D { return labeledDivider(gtx, th, T("Per content type")) }),
+			vgap(4),
+			layout.Rigid(func(gtx C) D {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				l := th.Small(desc)
+				l.Alignment = text.Middle
+				return l.Layout(gtx)
+			}),
+		}
+		for i, si := range shapeInfo {
+			i, si := i, si
+			children = append(children, vgap(14), layout.Rigid(func(gtx C) D {
+				return s.shapeGroup(gtx, th, i, si.s, T(si.title), "x.zip → "+config.ShapeSample(si.s), custom)
+			}))
+		}
+		return col(gtx, children...)
+	})
+}
+
+// behaviorCard: destination conflicts and deleting the original archive.
+func (s *settings) behaviorCard(gtx C, th *Theme) D {
+	return cardSections(gtx, th, T("Behavior"),
+		func(gtx C) D {
+			segs := make([]segment, len(conflictSettingChoices))
+			for i, c := range conflictSettingChoices {
+				segs[i] = segment{string(c.c), T(c.label)}
+			}
+			return th.SegmentedRow(gtx, th.Subheading(T("When the destination exists")).Layout,
+				&s.conflict, segs, conflictDesc(s.conflict.Value))
+		},
+		func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx C) D {
+					return col(gtx,
+						layout.Rigid(th.Subheading(T("Delete the original archive after extraction")).Layout),
+						vgap(4),
+						layout.Rigid(th.Muted(T("Moved to the Recycle Bin; all volumes of a split archive are deleted")).Layout),
+					)
+				}),
+				hgap(12),
+				layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.del) }),
+			)
+		},
+	)
+}
+
 func (s *settings) shapeGroup(gtx C, th *Theme, i int, shape config.Shape, title, hint string, custom bool) D {
 	enum := &s.shapes[i]
 	if !custom {
 		// show the effective action, read-only
 		enum = &s.shown[i]
-		enum.Value = string(s.st.cfg.Resolve(s.st.cfg.Policy, shape))
+		enum.Value = string(s.st.cfg.Resolve(s.st.cfg.Rule, shape))
 		gtx = gtx.Disabled()
 	}
 	actions := config.ActionsFor(shape)
@@ -356,10 +427,7 @@ func (s *settings) shapeGroup(gtx C, th *Theme, i int, shape config.Shape, title
 	for i, a := range actions {
 		segs[i] = segment{string(a), T(config.ActionLabel(shape, a))}
 	}
-	desc := config.ActionDesc(shape, config.Action(enum.Value))
-	if desc != "" {
-		desc = T(desc)
-	}
+	desc := shapeDesc(shape, config.Action(enum.Value))
 	heading := func(gtx C) D {
 		return row(gtx,
 			layout.Rigid(th.Body(title).Layout),

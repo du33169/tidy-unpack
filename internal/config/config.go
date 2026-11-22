@@ -13,15 +13,15 @@ import (
 
 const FileName = "tidy-unpack.json"
 
-// Policy is the global extraction strategy.
-type Policy string
+// Rule is the auto extraction rule: how "Auto extract" lays out the content.
+type Rule string
 
 const (
-	PolicyAuto        Policy = "auto"    // smart
-	PolicyKeepArchive Policy = "archive" // always keep the archive-name top folder
-	PolicyFlatten     Policy = "flatten" // always flatten
-	PolicyAsk         Policy = "ask"     // always ask
-	PolicyCustom      Policy = "custom"  // per content shape
+	RuleDefault Rule = "default"  // the tidiest choice per content shape (DefaultAction)
+	RuleParent  Rule = "parent"   // always create a parent folder named after the archive
+	RuleHere    Rule = "here"     // extract here: content as it is, no parent folder
+	RuleAsk     Rule = "ask"      // ask every time
+	RulePerType Rule = "per-type" // per content shape, see Config.SingleFile …
 )
 
 // Action is what to do for one content shape.
@@ -32,12 +32,12 @@ const (
 type Action string
 
 const (
-	ActArchive        Action = "archive"         // archive-name top folder, content kept as is
-	ActContent        Action = "content"         // keep the content folders only
-	ActFlatten        Action = "flatten"         // drop every wrapper level
-	ActArchiveFlatten Action = "archive_flatten" // nested: archive-name folder only, flatten the rest
-	ActContentTop     Action = "content_top"     // nested: top content folder only, flatten the rest
-	ActAsk            Action = "ask"             // ask the user
+	ActParent     Action = "parent"      // archive-name parent folder, content kept as is
+	ActHere       Action = "here"        // content as it is, no parent folder
+	ActNoFolders  Action = "no-folders"  // drop every wrapper level (folder shapes)
+	ActParentOnly Action = "parent-only" // nested: archive-name folder only, drop the chain
+	ActTopOnly    Action = "top-only"    // nested: top content folder only, drop the rest
+	ActAsk        Action = "ask"         // ask the user
 )
 
 // Conflict says what to do when the destination already exists.
@@ -80,7 +80,7 @@ type Config struct {
 	SevenZipPath   string   `json:"sevenZipPath"`
 	DeleteOriginal bool     `json:"deleteOriginal"`
 	Conflict       Conflict `json:"conflict"`
-	Policy         Policy   `json:"policy"`
+	Rule           Rule     `json:"rule"`
 	SingleFile     Action   `json:"singleFile"`
 	SingleDir      Action   `json:"singleDir"`
 	Nested         Action   `json:"nested"`
@@ -94,11 +94,11 @@ type Config struct {
 func Default() *Config {
 	return &Config{
 		Conflict:   ConflictAsk,
-		Policy:     PolicyAuto,
-		SingleFile: ActFlatten,
-		SingleDir:  ActContent,
-		Nested:     ActContentTop,
-		Multiple:   ActArchive,
+		Rule:       RuleDefault,
+		SingleFile: ActHere,
+		SingleDir:  ActHere,
+		Nested:     ActTopOnly,
+		Multiple:   ActParent,
 	}
 }
 
@@ -157,8 +157,8 @@ func (c *Config) Clone() *Config {
 
 func (c *Config) normalize() {
 	d := Default()
-	if !validPolicy(c.Policy) {
-		c.Policy = d.Policy
+	if !validRule(c.Rule) {
+		c.Rule = d.Rule
 	}
 	switch c.Language {
 	case "", "en", "zh":
@@ -179,9 +179,9 @@ func (c *Config) normalize() {
 	fix(&c.Multiple, ShapeMultiple, d.Multiple)
 }
 
-func validPolicy(p Policy) bool {
+func validRule(p Rule) bool {
 	switch p {
-	case PolicyAuto, PolicyKeepArchive, PolicyFlatten, PolicyAsk, PolicyCustom:
+	case RuleDefault, RuleParent, RuleHere, RuleAsk, RulePerType:
 		return true
 	}
 	return false
@@ -199,11 +199,11 @@ func validConflict(c Conflict) bool {
 func ActionsFor(s Shape) []Action {
 	switch s {
 	case ShapeSingleDir:
-		return []Action{ActArchive, ActContent, ActFlatten, ActAsk}
+		return []Action{ActParent, ActHere, ActNoFolders, ActAsk}
 	case ShapeNested:
-		return []Action{ActArchive, ActContent, ActFlatten, ActArchiveFlatten, ActContentTop, ActAsk}
-	default: // single file, multiple
-		return []Action{ActArchive, ActFlatten, ActAsk}
+		return []Action{ActParent, ActHere, ActNoFolders, ActParentOnly, ActTopOnly, ActAsk}
+	default: // single file, multiple: no folders of their own to drop
+		return []Action{ActParent, ActHere, ActAsk}
 	}
 }
 
@@ -220,21 +220,18 @@ func ValidAction(s Shape, a Action) bool {
 // ActionLabel is the short English label (translate with i18n.T) of an action for a shape.
 func ActionLabel(s Shape, a Action) string {
 	switch a {
-	case ActArchive:
-		return i18n.M("Archive folder")
-	case ActContent:
-		if s == ShapeNested {
-			return i18n.M("As is")
-		}
-		return i18n.M("Content folder")
-	case ActFlatten:
-		return i18n.M("Flatten")
-	case ActArchiveFlatten:
-		return i18n.M("Archive folder + flatten")
-	case ActContentTop:
-		return i18n.M("Top folder + flatten")
+	case ActParent:
+		return i18n.M("Create parent folder")
+	case ActHere:
+		return i18n.M("Extract here")
+	case ActNoFolders:
+		return i18n.M("No folders")
+	case ActParentOnly:
+		return i18n.M("Only create parent folder")
+	case ActTopOnly:
+		return i18n.M("Only keep top folder")
 	case ActAsk:
-		return i18n.M("Ask")
+		return i18n.M("Ask every time")
 	}
 	return string(a)
 }
@@ -242,52 +239,90 @@ func ActionLabel(s Shape, a Action) string {
 // ActionDesc is the English description (translate with i18n.T) of an action for a shape.
 func ActionDesc(s Shape, a Action) string {
 	switch a {
-	case ActArchive:
-		if s == ShapeSingleDir || s == ShapeNested {
-			return i18n.M("Archive name as top folder, keep content folders")
+	case ActParent:
+		return i18n.M("Put the content into a new folder named after the archive")
+	case ActHere:
+		switch s {
+		case ShapeNested:
+			return i18n.M("Keep the nested folders as they are")
+		case ShapeSingleDir:
+			return i18n.M("Keep the content folder as it is")
 		}
-		return i18n.M("Keep the archive name as top folder")
-	case ActContent:
-		if s == ShapeNested {
-			return i18n.M("Keep content folders as they are")
-		}
-		return i18n.M("Keep the content folder only")
-	case ActFlatten:
-		return i18n.M("Drop every single-folder wrapper; content goes straight into the destination")
-	case ActArchiveFlatten:
-		return i18n.M("Archive name as top folder, flatten the rest")
-	case ActContentTop:
-		return i18n.M("Keep the top content folder, flatten the rest")
+		return i18n.M("Put the content straight into the destination")
+	case ActNoFolders:
+		return i18n.M("Drop the content folders; their items go straight into the destination")
+	case ActParentOnly:
+		return i18n.M("New folder named after the archive; the nested folders are dropped")
+	case ActTopOnly:
+		return i18n.M("Keep the top folder only; the inner nested folders are dropped")
 	case ActAsk:
 		return i18n.M("Show the content tree every time and choose which levels to keep")
 	}
 	return ""
 }
 
-// AutoAction is the smart choice used by PolicyAuto.
-func AutoAction(s Shape) Action {
+// ShapeSample is a sample content of an archive x.zip for a shape
+// (not translated), used in hints and examples.
+func ShapeSample(s Shape) string {
 	switch s {
 	case ShapeSingleFile:
-		return ActFlatten
+		return "file.txt"
 	case ShapeSingleDir:
-		return ActContent
+		return "A/{…}"
 	case ShapeNested:
-		return ActContentTop
+		return "A/B/…/{…}"
 	default:
-		return ActArchive
+		return "{a, b, C/}"
 	}
 }
 
-// Resolve returns the action for a shape under the given policy.
-func (c *Config) Resolve(p Policy, s Shape) Action {
+// ActionResult is what ShapeSample(s) of x.zip becomes in the destination
+// with action a (not translated); "" for ActAsk.
+func ActionResult(s Shape, a Action) string {
+	type k struct {
+		s Shape
+		a Action
+	}
+	return map[k]string{
+		{ShapeSingleFile, ActParent}:   "x/file.txt",
+		{ShapeSingleFile, ActHere}:     "file.txt",
+		{ShapeSingleDir, ActParent}:    "x/A/{…}",
+		{ShapeSingleDir, ActHere}:      "A/{…}",
+		{ShapeSingleDir, ActNoFolders}: "{…}",
+		{ShapeNested, ActParent}:       "x/A/B/…/{…}",
+		{ShapeNested, ActHere}:         "A/B/…/{…}",
+		{ShapeNested, ActNoFolders}:    "{…}",
+		{ShapeNested, ActParentOnly}:   "x/{…}",
+		{ShapeNested, ActTopOnly}:      "A/{…}",
+		{ShapeMultiple, ActParent}:     "x/{a, b, C/}",
+		{ShapeMultiple, ActHere}:       "{a, b, C/}",
+	}[k{s, a}]
+}
+
+// DefaultAction is the smart choice used by RuleDefault.
+func DefaultAction(s Shape) Action {
+	switch s {
+	case ShapeSingleFile:
+		return ActHere
+	case ShapeSingleDir:
+		return ActHere
+	case ShapeNested:
+		return ActTopOnly
+	default:
+		return ActParent
+	}
+}
+
+// Resolve returns the action for a shape under the given rule.
+func (c *Config) Resolve(p Rule, s Shape) Action {
 	switch p {
-	case PolicyAuto:
-		return AutoAction(s)
-	case PolicyKeepArchive:
-		return ActArchive
-	case PolicyFlatten:
-		return ActFlatten
-	case PolicyAsk:
+	case RuleDefault:
+		return DefaultAction(s)
+	case RuleParent:
+		return ActParent
+	case RuleHere:
+		return ActHere
+	case RuleAsk:
 		return ActAsk
 	}
 	return *c.ShapeAction(s)

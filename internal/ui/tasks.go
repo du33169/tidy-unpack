@@ -62,26 +62,26 @@ func newTasks(st *state, host *modalHost) *tasks {
 	return t
 }
 
-// Add queues archives for extraction under the given policy. dest "" means
+// Add queues archives for extraction under the given rule. dest "" means
 // next to each archive.
-func (t *tasks) Add(paths []string, policy config.Policy, dest string) {
+func (t *tasks) Add(paths []string, rule config.Rule, dest string) {
 	var files []string
 	for _, p := range paths {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
 			files = append(files, p)
 		}
 	}
-	t.AddPlanned(archive.Resolve(files), nil, policy, dest)
+	t.AddPlanned(archive.Resolve(files), nil, rule, dest)
 }
 
 // AddPlanned queues archive sets with choices made in the planner (plans may
 // be nil).
-func (t *tasks) AddPlanned(sets []archive.Set, plans []engine.Plan, policy config.Policy, dest string) {
+func (t *tasks) AddPlanned(sets []archive.Set, plans []engine.Plan, rule config.Rule, dest string) {
 	if len(sets) == 0 {
 		return
 	}
 	// One runner per batch: "apply to all" conflict answers stay in the batch.
-	r := engine.NewRunner(engine.Options{Config: t.st.cfg.Clone(), Policy: policy, DestDir: dest, Prompter: t.host})
+	r := engine.NewRunner(engine.Options{Config: t.st.cfg.Clone(), Rule: rule, DestDir: dest, Prompter: t.host})
 	t.mu.Lock()
 	for i, s := range sets {
 		d := dest

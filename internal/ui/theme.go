@@ -120,6 +120,13 @@ func (t *Theme) Heading(s string) material.LabelStyle {
 	return l
 }
 
+// Subheading titles one item inside a card that has its own Heading.
+func (t *Theme) Subheading(s string) material.LabelStyle {
+	l := t.Text(14, colText, s)
+	l.Font.Weight = font.Medium
+	return l
+}
+
 func (t *Theme) Body(s string) material.LabelStyle  { return t.Text(14, colText, s) }
 func (t *Theme) Muted(s string) material.LabelStyle { return t.Text(13, colMuted, s) }
 func (t *Theme) Small(s string) material.LabelStyle { return t.Text(12, colFaint, s) }

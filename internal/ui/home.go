@@ -27,17 +27,17 @@ type home struct {
 func newHome(st *state, t *tasks, onSettings func()) *home {
 	h := &home{st: st, tasks: t, onSettings: onSettings}
 	h.list.Axis = layout.Vertical
-	h.planner = newPlanner(st, st.cfg.Policy)
+	h.planner = newPlanner(st, st.cfg.Rule)
 	h.planner.onExtract = func(items []*planItem, dest string, del bool) {
 		sets, plans := jobsFor(items, del)
-		t.AddPlanned(sets, plans, st.cfg.Policy, dest)
+		t.AddPlanned(sets, plans, st.cfg.Rule, dest)
 	}
 	return h
 }
 
 // AddFiles adds dropped / picked files for preview (UI goroutine).
 func (h *home) AddFiles(paths []string) {
-	h.planner.policy = h.st.cfg.Policy
+	h.planner.rule = h.st.cfg.Rule
 	h.planner.Add(paths)
 }
 
