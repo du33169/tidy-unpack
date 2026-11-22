@@ -1,12 +1,9 @@
 package ui
 
 import (
-	"time"
-
 	"gioui.org/app"
 	"gioui.org/io/system"
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/widget"
 
 	"tidyunpack/internal/config"
@@ -35,7 +32,7 @@ func RunTask(cfg *config.Config, files []string, policy config.Policy) error {
 	host := &modalHost{inv: w.Invalidate, raise: raiser(w)}
 	t := newTasks(st, host)
 	var close widget.Clickable
-	var closeAt time.Time
+	closing := false
 	started := false
 	var plan *planner
 
@@ -89,16 +86,11 @@ func RunTask(cfg *config.Config, files []string, policy config.Policy) error {
 		}
 		done, total, failed, busy := t.summary()
 		finished := started && !busy && done == total
-		// auto close shortly after everything succeeded
-		if finished && failed == 0 && total > 0 {
-			if closeAt.IsZero() {
-				closeAt = gtx.Now.Add(1200 * time.Millisecond)
-			}
-			if gtx.Now.After(closeAt) {
-				w.Perform(system.ActionClose)
-			} else {
-				gtx.Execute(op.InvalidateCmd{At: closeAt})
-			}
+		// everything succeeded: close right away, no "All done" screen;
+		// the window stays open only when something failed
+		if finished && failed == 0 && total > 0 && !closing {
+			closing = true
+			go w.Perform(system.ActionClose)
 		}
 		host.Layout(gtx, th, func(gtx C) D {
 			return layout.UniformInset(22).Layout(gtx, func(gtx C) D {

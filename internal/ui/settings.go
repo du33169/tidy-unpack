@@ -33,10 +33,28 @@ var policyChoices = []struct {
 	label, desc string
 }{
 	{config.PolicyAuto, M("Auto"), M("Single file or single folder: drop extra wrappers. Nested folders: keep only the top content folder. Multiple items: put them in a folder named after the archive.")},
-	{config.PolicyKeepArchive, M("Always keep the archive-name folder"), M("Everything goes into a folder named after the archive; content is kept as is")},
-	{config.PolicyFlatten, M("Always flatten"), M("Drop every single-folder wrapper; content goes straight into the destination")},
-	{config.PolicyAsk, M("Always ask"), M("Show the content tree every time and choose which levels to keep")},
+	{config.PolicyKeepArchive, M("Archive folder"), M("Everything goes into a folder named after the archive; content is kept as is")},
+	{config.PolicyFlatten, M("Flatten"), M("Drop every single-folder wrapper; content goes straight into the destination")},
+	{config.PolicyAsk, M("Ask"), M("Show the content tree every time and choose which levels to keep")},
 	{config.PolicyCustom, M("Per content type"), M("Configure the four content types below")},
+}
+
+func policyDesc(p string) string {
+	for _, c := range policyChoices {
+		if string(c.p) == p {
+			return T(c.desc)
+		}
+	}
+	return ""
+}
+
+func conflictDesc(v string) string {
+	for _, c := range conflictSettingChoices {
+		if string(c.c) == v {
+			return T(c.desc)
+		}
+	}
+	return ""
 }
 
 var shapeInfo = []struct {
@@ -54,10 +72,10 @@ var conflictSettingChoices = []struct {
 	label, desc string
 }{
 	{config.ConflictAsk, M("Ask"), M("Let me choose on each conflict")},
-	{config.ConflictRename, M("Rename automatically"), M("Name the new item \"name (1)\"")},
-	{config.ConflictOverwrite, M("Merge and overwrite"), M("Files with the same name are replaced")},
-	{config.ConflictSkip, M("Merge and skip"), M("Existing files are kept")},
-	{config.ConflictReplace, M("Delete the old one and update"), M("The existing item goes to the Recycle Bin")},
+	{config.ConflictRename, M("Rename"), M("Keep the existing item; name the new one \"name (1)\"")},
+	{config.ConflictOverwrite, M("Overwrite"), M("Merge into the existing folder; files with the same name are replaced")},
+	{config.ConflictSkip, M("Skip"), M("Merge into the existing folder; existing files are kept")},
+	{config.ConflictReplace, M("Replace"), M("Move the existing item to the Recycle Bin, then put the new one")},
 }
 
 func newSettings(st *state) *settings {
@@ -187,10 +205,7 @@ func (s *settings) Layout(gtx C, th *Theme) D {
 				for _, l := range i18n.Languages {
 					segs = append(segs, segment{l.Code, l.Native})
 				}
-				return row(gtx,
-					layout.Flexed(1, th.Heading(T("Language")).Layout),
-					layout.Rigid(func(gtx C) D { return th.Segmented(gtx, &s.lang, segs) }),
-				)
+				return th.SegmentedRow(gtx, th.Heading(T("Language")).Layout, &s.lang, segs, "")
 			})
 		},
 		// 7-Zip
@@ -198,7 +213,21 @@ func (s *settings) Layout(gtx C, th *Theme) D {
 			return Card(gtx, func(gtx C) D {
 				ver, szErr, _ := s.st.status()
 				return col(gtx,
-					layout.Rigid(th.Heading("7-Zip").Layout),
+					layout.Rigid(func(gtx C) D {
+						return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+							layout.Rigid(th.Heading("7-Zip").Layout),
+							hgap(12),
+							layout.Flexed(1, func(gtx C) D {
+								l := th.Text(12.5, colSuccess, T("Ready · version {{.Version}}", "Version", ver))
+								if ver == "" {
+									l = th.Text(12.5, colWarn, T("Not usable")+" · "+szErr)
+								}
+								l.MaxLines = 1
+								l.Truncator = "…"
+								return l.Layout(gtx)
+							}),
+						)
+					}),
 					vgap(12),
 					layout.Rigid(func(gtx C) D {
 						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -209,12 +238,32 @@ func (s *settings) Layout(gtx C, th *Theme) D {
 							layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.detect, btnSecondary, T("Detect")) }),
 						)
 					}),
-					vgap(10),
+				)
+			})
+		},
+		// Explorer context menu
+		func(gtx C) D {
+			return Card(gtx, func(gtx C) D {
+				return col(gtx,
 					layout.Rigid(func(gtx C) D {
-						if ver != "" {
-							return th.Text(12.5, colSuccess, T("Ready · version {{.Version}}", "Version", ver)).Layout(gtx)
+						return row(gtx,
+							layout.Flexed(1, th.Heading(T("Explorer context menu")).Layout),
+							hgap(12),
+							layout.Rigid(func(gtx C) D {
+								if s.st.busy() {
+									gtx = gtx.Disabled()
+								}
+								return th.Switch(gtx, &s.menu)
+							}),
+						)
+					}),
+					vgap(4),
+					layout.Rigid(th.Muted(T("For the current user (HKCU), no administrator rights needed")).Layout),
+					layout.Rigid(func(gtx C) D {
+						if s.menuErr == "" {
+							return D{}
 						}
-						return th.Text(12.5, colWarn, T("Not usable")+" · "+szErr).Layout(gtx)
+						return layout.Inset{Top: 6}.Layout(gtx, th.Text(12, colDanger, s.menuErr).Layout)
 					}),
 				)
 			})
@@ -222,17 +271,12 @@ func (s *settings) Layout(gtx C, th *Theme) D {
 		// global policy
 		func(gtx C) D {
 			return Card(gtx, func(gtx C) D {
-				children := []layout.FlexChild{
-					layout.Rigid(th.Heading(T("Extraction strategy")).Layout),
-					vgap(8),
+				segs := make([]segment, len(policyChoices))
+				for i, p := range policyChoices {
+					segs[i] = segment{string(p.p), T(p.label)}
 				}
-				for _, p := range policyChoices {
-					p := p
-					children = append(children, layout.Rigid(func(gtx C) D {
-						return th.Radio(gtx, &s.policy, string(p.p), T(p.label), T(p.desc))
-					}))
-				}
-				return col(gtx, children...)
+				return th.SegmentedRow(gtx, th.Heading(T("Extraction strategy")).Layout,
+					&s.policy, segs, policyDesc(s.policy.Value))
 			})
 		},
 		// per shape
@@ -259,17 +303,12 @@ func (s *settings) Layout(gtx C, th *Theme) D {
 		// conflicts
 		func(gtx C) D {
 			return Card(gtx, func(gtx C) D {
-				children := []layout.FlexChild{
-					layout.Rigid(th.Heading(T("When the destination exists")).Layout),
-					vgap(8),
+				segs := make([]segment, len(conflictSettingChoices))
+				for i, c := range conflictSettingChoices {
+					segs[i] = segment{string(c.c), T(c.label)}
 				}
-				for _, c := range conflictSettingChoices {
-					c := c
-					children = append(children, layout.Rigid(func(gtx C) D {
-						return th.Radio(gtx, &s.conflict, string(c.c), T(c.label), T(c.desc))
-					}))
-				}
-				return col(gtx, children...)
+				return th.SegmentedRow(gtx, th.Heading(T("When the destination exists")).Layout,
+					&s.conflict, segs, conflictDesc(s.conflict.Value))
 			})
 		},
 		// other
@@ -281,22 +320,6 @@ func (s *settings) Layout(gtx C, th *Theme) D {
 					layout.Rigid(func(gtx C) D {
 						return th.SwitchRow(gtx, &s.del, T("Delete the original archive after extraction"),
 							T("Moved to the Recycle Bin; all volumes of a split archive are deleted"))
-					}),
-					vgap(14),
-					layout.Rigid(Divider),
-					vgap(14),
-					layout.Rigid(func(gtx C) D {
-						if s.st.busy() {
-							gtx = gtx.Disabled()
-						}
-						return th.SwitchRow(gtx, &s.menu, T("Explorer context menu"),
-							T("For the current user (HKCU), no administrator rights needed"))
-					}),
-					layout.Rigid(func(gtx C) D {
-						if s.menuErr == "" {
-							return D{}
-						}
-						return layout.Inset{Top: 6}.Layout(gtx, th.Text(12, colDanger, s.menuErr).Layout)
 					}),
 				)
 			})
@@ -328,23 +351,21 @@ func (s *settings) shapeGroup(gtx C, th *Theme, i int, shape config.Shape, title
 		enum.Value = string(s.st.cfg.Resolve(s.st.cfg.Policy, shape))
 		gtx = gtx.Disabled()
 	}
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx C) D {
-			return row(gtx,
-				layout.Rigid(th.Body(title).Layout),
-				hgap(8),
-				layout.Rigid(th.Small(hint).Layout),
-			)
-		}),
-		vgap(2),
+	actions := config.ActionsFor(shape)
+	segs := make([]segment, len(actions))
+	for i, a := range actions {
+		segs[i] = segment{string(a), T(config.ActionLabel(shape, a))}
 	}
-	for _, a := range config.ActionsFor(shape) {
-		a := a
-		children = append(children, layout.Rigid(func(gtx C) D {
-			return layout.Inset{Left: 4}.Layout(gtx, func(gtx C) D {
-				return th.Radio(gtx, enum, string(a), T(config.ActionLabel(shape, a)), "")
-			})
-		}))
+	desc := config.ActionDesc(shape, config.Action(enum.Value))
+	if desc != "" {
+		desc = T(desc)
 	}
-	return col(gtx, children...)
+	heading := func(gtx C) D {
+		return row(gtx,
+			layout.Rigid(th.Body(title).Layout),
+			hgap(8),
+			layout.Rigid(th.Small(hint).Layout),
+		)
+	}
+	return th.SegmentedRow(gtx, heading, enum, segs, desc)
 }

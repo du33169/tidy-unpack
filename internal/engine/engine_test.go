@@ -94,8 +94,8 @@ func listTree(t *testing.T, root string) []string {
 
 type noPrompt struct{}
 
-func (noPrompt) ChooseLayout(LayoutRequest) (Keep, bool, bool)  { return Keep{}, false, false }
-func (noPrompt) Password(string, bool) (string, bool)           { return "", false }
+func (noPrompt) ChooseLayout(LayoutRequest) (Keep, bool, bool) { return Keep{}, false, false }
+func (noPrompt) Password(string, bool) (string, bool)          { return "", false }
 func (noPrompt) Conflict(string) (config.Conflict, bool, bool) { return "", false, false }
 
 // End-to-end with a real 7-Zip (skipped when not installed).

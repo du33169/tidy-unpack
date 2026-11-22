@@ -12,10 +12,10 @@ import (
 )
 
 var (
-	reNumbered = regexp.MustCompile(`(?i)^(.+)\.(\d{3})$`)          // x.7z.001
-	rePartRar  = regexp.MustCompile(`(?i)^(.+)\.part(\d+)\.rar$`)   // x.part1.rar
-	reOldRar   = regexp.MustCompile(`(?i)^(.+)\.r(\d{2})$`)         // x.r00
-	reZipSplit = regexp.MustCompile(`(?i)^(.+)\.z(\d{2})$`)         // x.z01
+	reNumbered = regexp.MustCompile(`(?i)^(.+)\.(\d{3})$`)        // x.7z.001
+	rePartRar  = regexp.MustCompile(`(?i)^(.+)\.part(\d+)\.rar$`) // x.part1.rar
+	reOldRar   = regexp.MustCompile(`(?i)^(.+)\.r(\d{2})$`)       // x.r00
+	reZipSplit = regexp.MustCompile(`(?i)^(.+)\.z(\d{2})$`)       // x.z01
 	reSplitAny = regexp.MustCompile(`(?i)\.(part\d+\.rar|\d{3}|r\d{2}|z\d{2})$`)
 )
 

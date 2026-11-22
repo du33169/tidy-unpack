@@ -15,18 +15,21 @@ import (
 	"tidyunpack/internal/winx"
 )
 
-// licenses of the modules linked into the exe (checked against each
-// module's LICENSE file); versions come from the build info at run time.
+const (
+	licenseURL  = "https://www.gnu.org/licenses/gpl-3.0.html"
+	homepageURL = "https://github.com/du33169/tidy-unpack"
+)
+
+// licenses of the modules imported directly by this program's code
+// (checked against each module's LICENSE file); only these are listed,
+// transitive dependencies are left out. Versions come from the build info
+// at run time.
 var moduleLicenses = map[string]string{
 	"gioui.org":                        "Unlicense OR MIT",
-	"gioui.org/shader":                 "Unlicense OR MIT",
 	"github.com/BurntSushi/toml":       "MIT",
-	"github.com/go-text/typesetting":   "Unlicense OR BSD-3-Clause",
 	"github.com/ncruces/zenity":        "MIT",
 	"github.com/nicksnyder/go-i18n/v2": "MIT",
 	"golang.org/x/exp/shiny":           "BSD-3-Clause",
-	"golang.org/x/image":               "BSD-3-Clause",
-	"golang.org/x/net":                 "BSD-3-Clause",
 	"golang.org/x/sys":                 "BSD-3-Clause",
 	"golang.org/x/text":                "BSD-3-Clause",
 }
@@ -41,19 +44,46 @@ type about struct {
 	list                     widget.List
 	deps                     []*aboutDep
 	exeDir, cfgDir, sevenZip widget.Clickable
+	license, homepage        widget.Clickable
+	checkUpdate              widget.Clickable
+	build                    string // version · revision · Go · os/arch
 }
 
 func newAbout(st *state) *about {
 	a := &about{st: st}
 	a.list.Axis = layout.Vertical
+	parts := []string{Version}
 	if bi, ok := debug.ReadBuildInfo(); ok {
+		// commit of the build, when built inside the git checkout
+		var rev string
+		dirty := false
+		for _, s := range bi.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				rev = s.Value
+			case "vcs.modified":
+				dirty = s.Value == "true"
+			}
+		}
+		if rev != "" {
+			rev = rev[:min(len(rev), 7)]
+			if dirty {
+				rev += "-dirty"
+			}
+			parts = append(parts, rev)
+		}
 		for _, m := range bi.Deps {
+			lic, ok := moduleLicenses[m.Path]
+			if !ok {
+				continue // indirect dependency
+			}
 			if m.Replace != nil {
 				m = m.Replace
 			}
-			a.deps = append(a.deps, &aboutDep{path: m.Path, version: m.Version, license: moduleLicenses[m.Path]})
+			a.deps = append(a.deps, &aboutDep{path: m.Path, version: m.Version, license: lic})
 		}
 	}
+	a.build = strings.Join(append(parts, runtime.Version(), runtime.GOOS+"/"+runtime.GOARCH), " · ")
 	return a
 }
 
@@ -66,6 +96,15 @@ func (a *about) update(gtx C) {
 	}
 	if a.sevenZip.Clicked(gtx) {
 		go winx.OpenURL(downloadURL)
+	}
+	if a.license.Clicked(gtx) {
+		go winx.OpenURL(licenseURL)
+	}
+	if a.homepage.Clicked(gtx) {
+		go winx.OpenURL(homepageURL)
+	}
+	if a.checkUpdate.Clicked(gtx) {
+		// TODO: check for updates (not implemented yet)
 	}
 	for _, d := range a.deps {
 		if d.open.Clicked(gtx) {
@@ -86,15 +125,13 @@ func (a *about) Layout(gtx C, th *Theme) D {
 				layout.Rigid(func(gtx C) D {
 					return col(gtx,
 						layout.Rigid(th.Title(appName).Layout),
-						vgap(2),
-						layout.Rigid(th.Muted(T("Version {{.Version}}", "Version", Version)+" · "+runtime.Version()+" · "+runtime.GOARCH).Layout),
 						vgap(6),
 						layout.Rigid(th.Body(T("Clean archive extraction powered by 7-Zip: no more nested wrapper folders.")).Layout),
 					)
 				}),
 			)
 		},
-		// this installation
+		// information
 		func(gtx C) D {
 			return Card(gtx, func(gtx C) D {
 				sz := T("Not found")
@@ -102,8 +139,13 @@ func (a *about) Layout(gtx C, th *Theme) D {
 					sz = ver + " · " + a.st.cfg.SevenZipPath
 				}
 				return col(gtx,
-					layout.Rigid(th.Heading(T("This installation")).Layout),
+					layout.Rigid(th.Heading(T("Information")).Layout),
 					vgap(10),
+					layout.Rigid(func(gtx C) D { return kv(gtx, th, T("Version"), a.build, &a.checkUpdate, T("Check for updates")) }),
+					layout.Rigid(func(gtx C) D { return kv(gtx, th, T("License"), "GNU GPL v3.0", &a.license, T("View license")) }),
+					layout.Rigid(func(gtx C) D {
+						return kv(gtx, th, T("Homepage"), strings.TrimPrefix(homepageURL, "https://"), &a.homepage, T("Open"))
+					}),
 					layout.Rigid(func(gtx C) D { return kv(gtx, th, T("Program"), a.st.exe, &a.exeDir, T("Open folder")) }),
 					layout.Rigid(func(gtx C) D { return kv(gtx, th, T("Settings file"), a.st.cfg.Path(), &a.cfgDir, T("Open folder")) }),
 					layout.Rigid(func(gtx C) D { return kv(gtx, th, "7-Zip", sz, &a.sevenZip, T("7-Zip website")) }),

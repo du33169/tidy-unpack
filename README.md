@@ -33,8 +33,9 @@ tidy-unpack --config PATH         use another settings file (default: tidy-unpac
 - `internal/engine` – staging → classify → keep/drop wrapper levels → place (conflicts) → recycle originals
 - `internal/winx` – context menu (HKCU), recycle bin, Explorer file drop
 - `internal/ui` – Gio UI: main window (home / settings / about), wizard, task window, dialogs
-  (the about page lists the linked modules from the build info; add a license entry to
-  `moduleLicenses` in `about.go` when a dependency is added)
+  (the about page lists only the modules imported directly by our code, i.e. those in
+  `moduleLicenses` in `about.go`, with versions from the build info; add an entry there
+  when a new direct dependency is added)
 - `internal/i18n` – go-i18n wrapper; English source strings in code, translations in `locales/*.toml`
 
 ## Translations

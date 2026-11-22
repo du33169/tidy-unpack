@@ -217,8 +217,30 @@ func ValidAction(s Shape, a Action) bool {
 	return false
 }
 
-// ActionLabel is the English label (translate with i18n.T) of an action for a shape.
+// ActionLabel is the short English label (translate with i18n.T) of an action for a shape.
 func ActionLabel(s Shape, a Action) string {
+	switch a {
+	case ActArchive:
+		return i18n.M("Archive folder")
+	case ActContent:
+		if s == ShapeNested {
+			return i18n.M("As is")
+		}
+		return i18n.M("Content folder")
+	case ActFlatten:
+		return i18n.M("Flatten")
+	case ActArchiveFlatten:
+		return i18n.M("Archive folder + flatten")
+	case ActContentTop:
+		return i18n.M("Top folder + flatten")
+	case ActAsk:
+		return i18n.M("Ask")
+	}
+	return string(a)
+}
+
+// ActionDesc is the English description (translate with i18n.T) of an action for a shape.
+func ActionDesc(s Shape, a Action) string {
 	switch a {
 	case ActArchive:
 		if s == ShapeSingleDir || s == ShapeNested {
@@ -231,15 +253,15 @@ func ActionLabel(s Shape, a Action) string {
 		}
 		return i18n.M("Keep the content folder only")
 	case ActFlatten:
-		return i18n.M("Flatten")
+		return i18n.M("Drop every single-folder wrapper; content goes straight into the destination")
 	case ActArchiveFlatten:
 		return i18n.M("Archive name as top folder, flatten the rest")
 	case ActContentTop:
 		return i18n.M("Keep the top content folder, flatten the rest")
 	case ActAsk:
-		return i18n.M("Ask me")
+		return i18n.M("Show the content tree every time and choose which levels to keep")
 	}
-	return string(a)
+	return ""
 }
 
 // AutoAction is the smart choice used by PolicyAuto.

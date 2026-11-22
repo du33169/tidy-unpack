@@ -7,6 +7,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
@@ -308,6 +309,7 @@ func (t *Theme) SwitchRow(gtx C, b *widget.Bool, label, desc string) D {
 type segment struct{ Key, Label string }
 
 func (t *Theme) Segmented(gtx C, enum *widget.Enum, segs []segment) D {
+	enabled := gtx.Enabled()
 	return surface(gtx, colRail, color.NRGBA{}, 8, layout.UniformInset(3), func(gtx C) D {
 		children := make([]layout.FlexChild, len(segs))
 		for i, s := range segs {
@@ -315,9 +317,15 @@ func (t *Theme) Segmented(gtx C, enum *widget.Enum, segs []segment) D {
 			children[i] = layout.Rigid(func(gtx C) D {
 				return enum.Layout(gtx, s.Key, func(gtx C) D {
 					sel := enum.Value == s.Key
+					if enabled && !sel {
+						pointer.CursorPointer.Add(gtx.Ops)
+					}
 					bg, fg := color.NRGBA{}, colMuted
 					if sel {
 						bg, fg = colSurface, colText
+					}
+					if !enabled {
+						fg = colFaint
 					}
 					return surface(gtx, bg, color.NRGBA{}, 6, layout.Inset{Top: 5, Bottom: 5, Left: 12, Right: 12}, func(gtx C) D {
 						l := t.Text(13, fg, s.Label)
@@ -331,6 +339,55 @@ func (t *Theme) Segmented(gtx C, enum *widget.Enum, segs []segment) D {
 		}
 		return layout.Flex{}.Layout(gtx, children...)
 	})
+}
+
+// SegmentedRow lays out a title with a segmented control: on the same line
+// and right-aligned when both fit, otherwise the control goes on the next
+// line. The selected option's description (if any) is shown below.
+func (t *Theme) SegmentedRow(gtx C, title layout.Widget, enum *widget.Enum, segs []segment, desc string) D {
+	w := gtx.Constraints.Max.X
+
+	// measure the control at its natural width; it does not depend on the constraints
+	sgtx := gtx
+	sgtx.Constraints = layout.Constraints{Max: image.Pt(1<<24, gtx.Constraints.Max.Y)}
+	m := op.Record(gtx.Ops)
+	sd := t.Segmented(sgtx, enum, segs)
+	segCall := m.Stop()
+
+	tgtx := gtx
+	tgtx.Constraints.Min = image.Point{}
+	m = op.Record(gtx.Ops)
+	td := title(tgtx)
+	titleCall := m.Stop()
+
+	var h int
+	if td.Size.X+gtx.Dp(16)+sd.Size.X <= w {
+		h = max(td.Size.Y, sd.Size.Y)
+		st := offset(gtx, 0, (h-td.Size.Y)/2)
+		titleCall.Add(gtx.Ops)
+		st.Pop()
+		st = offset(gtx, w-sd.Size.X, (h-sd.Size.Y)/2)
+		segCall.Add(gtx.Ops)
+		st.Pop()
+	} else {
+		titleCall.Add(gtx.Ops)
+		y := td.Size.Y + gtx.Dp(8)
+		st := offset(gtx, 0, y)
+		segCall.Add(gtx.Ops)
+		st.Pop()
+		h = y + sd.Size.Y
+	}
+
+	if desc != "" {
+		dgtx := gtx
+		dgtx.Constraints.Min = image.Point{}
+		y := h + gtx.Dp(6)
+		st := offset(gtx, 0, y)
+		dd := t.Muted(desc).Layout(dgtx)
+		st.Pop()
+		h = y + dd.Size.Y
+	}
+	return D{Size: image.Pt(w, h)}
 }
 
 // ---- Progress bar -------------------------------------------------------
