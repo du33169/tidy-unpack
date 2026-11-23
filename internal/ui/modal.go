@@ -36,7 +36,16 @@ type modalHost struct {
 	inv    func()
 	raise  func() // bring the window to the front when a dialog appears (may be nil)
 	closed bool
+
+	// UI thread only
+	shown   bool     // a dialog was visible in the previous frame
+	onClose []func() // run in the first frame after the last dialog is gone
 }
+
+// afterClose registers fn to run (on the UI thread, before the page is laid
+// out) whenever the last dialog has closed. Pages use it to clear widget
+// state that went stale while input was blocked.
+func (h *modalHost) afterClose(fn func()) { h.onClose = append(h.onClose, fn) }
 
 func (h *modalHost) push(m modal) {
 	h.mu.Lock()
@@ -84,12 +93,20 @@ func (h *modalHost) top() modal {
 }
 
 // Layout draws content and, if any, the active dialog on top. The content
-// is disabled while a dialog is shown.
+// is disabled while a dialog is shown, which also stops its widgets from
+// seeing pointer-leave events; see afterClose.
 func (h *modalHost) Layout(gtx C, th *Theme, content layout.Widget) D {
 	m := h.top()
 	if m == nil {
+		if h.shown {
+			h.shown = false
+			for _, fn := range h.onClose {
+				fn()
+			}
+		}
 		return content(gtx)
 	}
+	h.shown = true
 	return layout.Stack{Alignment: layout.Center}.Layout(gtx,
 		layout.Expanded(func(gtx C) D { return content(gtx.Disabled()) }),
 		layout.Expanded(func(gtx C) D {

@@ -10,10 +10,12 @@ tidy = { cmd = "go mod tidy", description = "Sync go.mod / go.sum" }
 fmt = { cmd = "go fmt ./...", description = "Format sources" }
 vet = { cmd = "go vet ./...", description = "Static checks" }
 test = { cmd = "go test ./...", description = "Run unit tests" }
+# Collect license texts into internal/ui/licenses (generated, git-ignored) for embedding.
+licenses = { cmd = "go run ./tools/genlicenses", description = "Generate the embedded license texts" }
 # Release build: GUI subsystem (no console window), stripped.
-build = { cmd = "go build -trimpath -ldflags \"-s -w -H windowsgui -X main.version=0.1.0\" -o bin/tidy-unpack.exe ./cmd/tidy-unpack", description = "Build bin/tidy-unpack.exe" }
+build = { cmd = "go build -trimpath -ldflags \"-s -w -H windowsgui -X main.version=0.1.0\" -o bin/tidy-unpack.exe ./cmd/tidy-unpack", depends-on = ["licenses"], description = "Build bin/tidy-unpack.exe" }
 # Debug build: console subsystem so logs / panics are visible.
-build-debug = { cmd = "go build -o bin/tidy-unpack-debug.exe ./cmd/tidy-unpack", description = "Build bin/tidy-unpack-debug.exe (console)" }
+build-debug = { cmd = "go build -o bin/tidy-unpack-debug.exe ./cmd/tidy-unpack", depends-on = ["licenses"], description = "Build bin/tidy-unpack-debug.exe (console)" }
 # Distribution build: release exe compressed with UPX into dist/ (bin/ stays uncompressed).
 # UPX is not on conda-forge for win-64, so it must be on PATH (e.g. MSYS2 `pacman -S mingw-w64-ucrt-x86_64-upx`).
 upx = { cmd = "mkdir -p dist && upx --best --lzma -q --force-overwrite -o dist/tidy-unpack.exe bin/tidy-unpack.exe", depends-on = ["build"], description = "Build, then UPX-compress to dist/tidy-unpack.exe" }

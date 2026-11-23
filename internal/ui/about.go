@@ -9,48 +9,37 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
-	"gioui.org/text"
 	"gioui.org/widget"
 
 	"tidyunpack/internal/winx"
 )
 
 const (
-	licenseURL  = "https://www.gnu.org/licenses/gpl-3.0.html"
 	homepageURL = "https://github.com/du33169/tidy-unpack"
+	issuesURL   = homepageURL + "/issues"
 )
 
-// licenses of the modules imported directly by this program's code
-// (checked against each module's LICENSE file); only these are listed,
-// transitive dependencies are left out. Versions come from the build info
-// at run time.
-var moduleLicenses = map[string]string{
-	"gioui.org":                        "Unlicense OR MIT",
-	"github.com/BurntSushi/toml":       "MIT",
-	"github.com/ncruces/zenity":        "MIT",
-	"github.com/nicksnyder/go-i18n/v2": "MIT",
-	"golang.org/x/exp/shiny":           "BSD-3-Clause",
-	"golang.org/x/sys":                 "BSD-3-Clause",
-	"golang.org/x/text":                "BSD-3-Clause",
-}
-
+// aboutDep is a third-party component from the generated license manifest
+// (everything linked into the executable, see tools/genlicenses).
 type aboutDep struct {
-	path, version, license string
-	open                   widget.Clickable
+	licenseEntry
+	open, lic widget.Clickable // project page / license text
 }
 
 type about struct {
-	st                       *state
-	list                     widget.List
-	deps                     []*aboutDep
-	exeDir, cfgDir, sevenZip widget.Clickable
-	license, homepage        widget.Clickable
-	checkUpdate              widget.Clickable
-	build                    string // version · revision · Go · os/arch
+	st                          *state
+	host                        *modalHost
+	icons                       widget.Clickable
+	list                        widget.List
+	deps                        []*aboutDep
+	exeDir, cfgDir, sevenZip    widget.Clickable
+	license, homepage, feedback widget.Clickable
+	checkUpdate                 widget.Clickable
+	build                       string // version · revision · Go · os/arch
 }
 
-func newAbout(st *state) *about {
-	a := &about{st: st}
+func newAbout(st *state, host *modalHost) *about {
+	a := &about{st: st, host: host}
 	a.list.Axis = layout.Vertical
 	parts := []string{Version}
 	if bi, ok := debug.ReadBuildInfo(); ok {
@@ -72,19 +61,24 @@ func newAbout(st *state) *about {
 			}
 			parts = append(parts, rev)
 		}
-		for _, m := range bi.Deps {
-			lic, ok := moduleLicenses[m.Path]
-			if !ok {
-				continue // indirect dependency
-			}
-			if m.Replace != nil {
-				m = m.Replace
-			}
-			a.deps = append(a.deps, &aboutDep{path: m.Path, version: m.Version, license: lic})
-		}
 	}
+	for _, e := range licenseManifest() {
+		a.deps = append(a.deps, &aboutDep{licenseEntry: e})
+	}
+	host.afterClose(a.resetHover)
 	a.build = strings.Join(append(parts, runtime.Version(), runtime.GOOS+"/"+runtime.GOARCH), " · ")
 	return a
+}
+
+// resetHover clears the buttons' hover/press state after a dialog closed:
+// the page was disabled meanwhile and never saw the pointer leave.
+func (a *about) resetHover() {
+	for _, c := range []*widget.Clickable{&a.exeDir, &a.cfgDir, &a.sevenZip, &a.license, &a.homepage, &a.feedback, &a.checkUpdate, &a.icons} {
+		*c = widget.Clickable{}
+	}
+	for _, d := range a.deps {
+		d.open, d.lic = widget.Clickable{}, widget.Clickable{}
+	}
 }
 
 func (a *about) update(gtx C) {
@@ -98,17 +92,30 @@ func (a *about) update(gtx C) {
 		go winx.OpenURL(downloadURL)
 	}
 	if a.license.Clicked(gtx) {
-		go winx.OpenURL(licenseURL)
+		a.host.showLicense(appName, "GNU GPL v3.0", "tidy-unpack.txt")
+	}
+	if a.icons.Clicked(gtx) {
+		a.host.showLicense("Material Design icons", "Apache-2.0", "material-design-icons.txt")
 	}
 	if a.homepage.Clicked(gtx) {
 		go winx.OpenURL(homepageURL)
+	}
+	if a.feedback.Clicked(gtx) {
+		go winx.OpenURL(issuesURL)
 	}
 	if a.checkUpdate.Clicked(gtx) {
 		// TODO: check for updates (not implemented yet)
 	}
 	for _, d := range a.deps {
 		if d.open.Clicked(gtx) {
-			go winx.OpenURL("https://pkg.go.dev/" + d.path)
+			if d.Std {
+				go winx.OpenURL("https://pkg.go.dev/std")
+			} else {
+				go winx.OpenURL("https://pkg.go.dev/" + d.Path)
+			}
+		}
+		if d.lic.Clicked(gtx) {
+			a.host.showLicense(d.Path, d.License, d.File)
 		}
 	}
 }
@@ -134,21 +141,28 @@ func (a *about) Layout(gtx C, th *Theme) D {
 		// information
 		func(gtx C) D {
 			return Card(gtx, func(gtx C) D {
-				sz := T("Not found")
+				sz, szBadge := T("Not found"), ""
 				if ver != "" {
-					sz = ver + " · " + a.st.cfg.Integration.SevenZipPath
+					sz, szBadge = a.st.cfg.Integration.SevenZipPath, ver
 				}
 				return col(gtx,
 					layout.Rigid(th.Heading(T("Information")).Layout),
 					vgap(10),
-					layout.Rigid(func(gtx C) D { return kv(gtx, th, T("Version"), a.build, &a.checkUpdate, T("Check for updates")) }),
-					layout.Rigid(func(gtx C) D { return kv(gtx, th, T("License"), "GNU GPL v3.0", &a.license, T("View license")) }),
 					layout.Rigid(func(gtx C) D {
-						return kv(gtx, th, T("Homepage"), strings.TrimPrefix(homepageURL, "https://"), &a.homepage, T("Open"))
+						return kv(gtx, th, T("Version"), a.build, "", action{&a.checkUpdate, T("Check for updates")})
 					}),
-					layout.Rigid(func(gtx C) D { return kv(gtx, th, T("Program"), a.st.exe, &a.exeDir, T("Open folder")) }),
-					layout.Rigid(func(gtx C) D { return kv(gtx, th, T("Settings file"), a.st.cfg.Path(), &a.cfgDir, T("Open folder")) }),
-					layout.Rigid(func(gtx C) D { return kv(gtx, th, "7-Zip", sz, &a.sevenZip, T("7-Zip website")) }),
+					layout.Rigid(func(gtx C) D {
+						return kv(gtx, th, T("License"), "GNU GPL v3.0", "", action{&a.license, T("View license")})
+					}),
+					layout.Rigid(func(gtx C) D {
+						return kv(gtx, th, T("Homepage"), strings.TrimPrefix(homepageURL, "https://"), "",
+							action{&a.homepage, T("Open")}, action{&a.feedback, T("Feedback")})
+					}),
+					layout.Rigid(func(gtx C) D { return kv(gtx, th, T("Program"), a.st.exe, "", action{&a.exeDir, T("Open folder")}) }),
+					layout.Rigid(func(gtx C) D {
+						return kv(gtx, th, T("Settings file"), a.st.cfg.Path(), "", action{&a.cfgDir, T("Open folder")})
+					}),
+					layout.Rigid(func(gtx C) D { return kv(gtx, th, "7-Zip", sz, szBadge, action{&a.sevenZip, T("7-Zip website")}) }),
 				)
 			})
 		},
@@ -158,20 +172,23 @@ func (a *about) Layout(gtx C, th *Theme) D {
 				children := []layout.FlexChild{
 					layout.Rigid(th.Heading(T("Open-source components")).Layout),
 					vgap(4),
-					layout.Rigid(th.Muted(T("Tidy Unpack is built with these libraries. Click one to see its page and full license.")).Layout),
+					layout.Rigid(th.Muted(T("Tidy Unpack is built with these libraries.")).Layout),
 					vgap(8),
 				}
 				for _, d := range a.deps {
-					d := d
 					children = append(children, layout.Rigid(func(gtx C) D { return depRow(gtx, th, d) }))
 				}
 				children = append(children,
 					vgap(12),
 					layout.Rigid(Divider),
 					vgap(10),
-					layout.Rigid(th.Small(T("7-Zip (GNU LGPL, © Igor Pavlov) is called as an external program and is not bundled.")).Layout),
-					vgap(4),
-					layout.Rigid(th.Small(T("Icons: Material Design icons by Google (Apache-2.0), via golang.org/x/exp/shiny.")).Layout),
+					layout.Rigid(func(gtx C) D {
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, th.Small(T("Icons: Material Design icons by Google")).Layout),
+							hgap(8),
+							layout.Rigid(func(gtx C) D { return th.Button(gtx, &a.icons, btnGhost, "Apache-2.0") }),
+						)
+					}),
 				)
 				return col(gtx, children...)
 			})
@@ -186,14 +203,27 @@ func (a *about) Layout(gtx C, th *Theme) D {
 	})
 }
 
-// kv is a "label  value  [action]" line; long values are shortened in the middle.
-func kv(gtx C, th *Theme, label, value string, clk *widget.Clickable, action string) D {
+type action struct {
+	clk   *widget.Clickable
+	label string
+}
+
+// kv is a "label  value  [badge]  [actions...]" line; long values are truncated.
+func kv(gtx C, th *Theme, label, value, badge string, actions ...action) D {
 	return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
 				gtx.Constraints.Min.X = gtx.Dp(110)
 				gtx.Constraints.Max.X = gtx.Constraints.Min.X
-				return th.Muted(label).Layout(gtx)
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(th.Muted(label).Layout),
+					layout.Rigid(func(gtx C) D {
+						if badge == "" {
+							return D{}
+						}
+						return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D { return th.Badge(gtx, badgeNew, badge) })
+					}),
+				)
 			}),
 			layout.Flexed(1, func(gtx C) D {
 				l := th.Text(13, colText, value)
@@ -201,13 +231,28 @@ func kv(gtx C, th *Theme, label, value string, clk *widget.Clickable, action str
 				l.Truncator = "…"
 				return l.Layout(gtx)
 			}),
-			hgap(8),
-			layout.Rigid(func(gtx C) D { return th.Button(gtx, clk, btnGhost, action) }),
+			layout.Rigid(func(gtx C) D {
+				children := make([]layout.FlexChild, 0, len(actions)*2)
+				for _, ac := range actions {
+					children = append(children, hgap(8), layout.Rigid(func(gtx C) D { return th.Button(gtx, ac.clk, btnGhost, ac.label) }))
+				}
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
+			}),
 		)
 	})
 }
 
+// depRow shows "module  version" (a link to its page) and a button that
+// opens the license text.
 func depRow(gtx C, th *Theme, d *aboutDep) D {
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx C) D { return depLink(gtx, th, d) }),
+		hgap(8),
+		layout.Rigid(func(gtx C) D { return th.Button(gtx, &d.lic, btnGhost, d.License) }),
+	)
+}
+
+func depLink(gtx C, th *Theme, d *aboutDep) D {
 	return d.open.Layout(gtx, func(gtx C) D {
 		return layout.Background{}.Layout(gtx,
 			func(gtx C) D {
@@ -223,16 +268,11 @@ func depRow(gtx C, th *Theme, d *aboutDep) D {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				return layout.Inset{Top: 6, Bottom: 6, Left: 8, Right: 8}.Layout(gtx, func(gtx C) D {
 					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
-						layout.Rigid(th.Text(13.5, colText, d.path).Layout),
+						layout.Rigid(th.Text(13.5, colText, d.Path).Layout),
 						hgap(8),
 						layout.Flexed(1, func(gtx C) D {
-							l := th.Small(strings.TrimPrefix(d.version, "v"))
+							l := th.Small(strings.TrimPrefix(d.Version, "v"))
 							l.MaxLines = 1
-							return l.Layout(gtx)
-						}),
-						layout.Rigid(func(gtx C) D {
-							l := th.Text(12.5, colMuted, d.license)
-							l.Alignment = text.End
 							return l.Layout(gtx)
 						}),
 					)

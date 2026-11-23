@@ -95,7 +95,7 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 	m.tasks = newTasks(m.st, m.host)
 	m.home = newHome(m.st, m.tasks, func() { m.tab = 1 })
 	m.settings = newSettings(m.st)
-	m.about = newAbout(m.st)
+	m.about = newAbout(m.st, m.host)
 	if openSettings {
 		m.tab = 1
 	}

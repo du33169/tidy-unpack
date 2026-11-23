@@ -253,7 +253,7 @@ func (s *settings) Layout(gtx C, th *Theme) D {
 			if saveErr != "" {
 				return th.Text(12, colDanger, saveErr).Layout(gtx)
 			}
-			return th.Small(T("Settings file:") + " " + s.st.cfg.Path()).Layout(gtx)
+			return D{}
 		},
 	}
 	return th.list(gtx, &s.list, len(sections), func(gtx C, i int) D {
