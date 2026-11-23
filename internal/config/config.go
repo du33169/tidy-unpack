@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"tidyunpack/internal/i18n"
 )
@@ -23,6 +24,9 @@ const (
 	RuleAsk     Rule = "ask"      // ask every time
 	RulePerType Rule = "per-type" // per content shape, see Config.SingleFile …
 )
+
+// Rules lists every valid Rule.
+var Rules = []Rule{RuleDefault, RuleParent, RuleHere, RuleAsk, RulePerType}
 
 // Action is what to do for one content shape.
 //
@@ -51,6 +55,9 @@ const (
 	ConflictReplace   Conflict = "replace"   // recycle the old one, then move
 )
 
+// Conflicts lists every valid Conflict.
+var Conflicts = []Conflict{ConflictAsk, ConflictRename, ConflictOverwrite, ConflictSkip, ConflictReplace}
+
 // Shape is the classification of an archive's content.
 type Shape int
 
@@ -61,18 +68,129 @@ const (
 	ShapeMultiple                // several files or folders
 )
 
-func (s Shape) String() string {
-	switch s {
-	case ShapeSingleFile:
-		return i18n.M("a single file")
-	case ShapeSingleDir:
-		return i18n.M("a single folder")
-	case ShapeNested:
-		return i18n.M("nested folders")
-	default:
-		return i18n.M("multiple files or folders")
-	}
+// ---- per shape / per action tables ---------------------------------------
+
+// option is one action offered for a shape, with what the shape's sample
+// content of x.zip becomes in the destination ("" for ActAsk).
+type option struct {
+	act    Action
+	result string
 }
+
+type shapeInfo struct {
+	name     string   // English, translate with i18n.T
+	sample   string   // sample content of x.zip (not translated)
+	def      Action   // the smart choice used by RuleDefault
+	hereDesc string   // shape specific description of ActHere, "" = generic
+	options  []option // in display order
+}
+
+var shapes = [...]shapeInfo{
+	ShapeSingleFile: {
+		name: i18n.M("a single file"), sample: "file.txt", def: ActHere,
+		options: []option{{ActParent, "x/file.txt"}, {ActHere, "file.txt"}, {ActAsk, ""}},
+	},
+	ShapeSingleDir: {
+		name: i18n.M("a single folder"), sample: "A/{…}", def: ActHere,
+		hereDesc: i18n.M("Keep the content folder as it is"),
+		options:  []option{{ActParent, "x/A/{…}"}, {ActHere, "A/{…}"}, {ActNoFolders, "{…}"}, {ActAsk, ""}},
+	},
+	ShapeNested: {
+		name: i18n.M("nested folders"), sample: "A/B/…/{…}", def: ActTopOnly,
+		hereDesc: i18n.M("Keep the nested folders as they are"),
+		options: []option{
+			{ActParent, "x/A/B/…/{…}"}, {ActHere, "A/B/…/{…}"}, {ActNoFolders, "{…}"},
+			{ActParentOnly, "x/{…}"}, {ActTopOnly, "A/{…}"}, {ActAsk, ""},
+		},
+	},
+	ShapeMultiple: {
+		name: i18n.M("multiple files or folders"), sample: "{a, b, C/}", def: ActParent,
+		options: []option{{ActParent, "x/{a, b, C/}"}, {ActHere, "{a, b, C/}"}, {ActAsk, ""}},
+	},
+}
+
+// info returns the table entry of s; unknown shapes count as ShapeMultiple.
+func (s Shape) info() *shapeInfo {
+	if s < 0 || int(s) >= len(shapes) {
+		s = ShapeMultiple
+	}
+	return &shapes[s]
+}
+
+func (s Shape) option(a Action) (option, bool) {
+	i := slices.IndexFunc(s.info().options, func(o option) bool { return o.act == a })
+	if i < 0 {
+		return option{}, false
+	}
+	return s.info().options[i], true
+}
+
+type actionInfo struct{ label, desc string } // English, translate with i18n.T
+
+var actions = map[Action]actionInfo{
+	ActParent: {i18n.M("Create parent folder"),
+		i18n.M("Put the content into a new folder named after the archive")},
+	ActHere: {i18n.M("Extract here"),
+		i18n.M("Put the content straight into the destination")},
+	ActNoFolders: {i18n.M("No folders"),
+		i18n.M("Drop the content folders; their items go straight into the destination")},
+	ActParentOnly: {i18n.M("Only create parent folder"),
+		i18n.M("New folder named after the archive; the nested folders are dropped")},
+	ActTopOnly: {i18n.M("Only keep top folder"),
+		i18n.M("Keep the top folder only; the inner nested folders are dropped")},
+	ActAsk: {i18n.M("Ask every time"),
+		i18n.M("Show the content tree every time and choose which levels to keep")},
+}
+
+func (s Shape) String() string { return s.info().name }
+
+// ActionsFor lists the actions available for a content shape, in display order.
+func ActionsFor(s Shape) []Action {
+	opts := s.info().options
+	acts := make([]Action, len(opts))
+	for i, o := range opts {
+		acts[i] = o.act
+	}
+	return acts
+}
+
+// ValidAction reports whether a is offered for shape s.
+func ValidAction(s Shape, a Action) bool {
+	_, ok := s.option(a)
+	return ok
+}
+
+// ActionLabel is the short English label (translate with i18n.T) of an action.
+func ActionLabel(a Action) string {
+	if ai, ok := actions[a]; ok {
+		return ai.label
+	}
+	return string(a)
+}
+
+// ActionDesc is the English description (translate with i18n.T) of an action for a shape.
+func ActionDesc(s Shape, a Action) string {
+	if a == ActHere && s.info().hereDesc != "" {
+		return s.info().hereDesc
+	}
+	return actions[a].desc
+}
+
+// ShapeSample is a sample content of an archive x.zip for a shape
+// (not translated), used in hints and examples.
+func ShapeSample(s Shape) string { return s.info().sample }
+
+// ActionResult is what ShapeSample(s) of x.zip becomes in the destination
+// with action a (not translated); "" for ActAsk.
+func ActionResult(s Shape, a Action) string {
+	o, _ := s.option(a)
+	return o.result
+}
+
+// DefaultAction is the smart choice used by RuleDefault.
+func DefaultAction(s Shape) Action { return s.info().def }
+
+// ---- config file ----------------------------------------------------------
 
 // Config is persisted as JSON.
 type Config struct {
@@ -95,10 +213,10 @@ func Default() *Config {
 	return &Config{
 		Conflict:   ConflictAsk,
 		Rule:       RuleDefault,
-		SingleFile: ActHere,
-		SingleDir:  ActHere,
-		Nested:     ActTopOnly,
-		Multiple:   ActParent,
+		SingleFile: DefaultAction(ShapeSingleFile),
+		SingleDir:  DefaultAction(ShapeSingleDir),
+		Nested:     DefaultAction(ShapeNested),
+		Multiple:   DefaultAction(ShapeMultiple),
 	}
 }
 
@@ -114,7 +232,8 @@ func DefaultPath() string {
 	return filepath.Join(filepath.Dir(exe), FileName)
 }
 
-// Load reads the config file; a missing file yields defaults.
+// Load reads the config file; a missing file yields defaults, an unreadable
+// one yields defaults and the error.
 func Load(path string) (*Config, error) {
 	c := Default()
 	c.path = path
@@ -126,9 +245,11 @@ func Load(path string) (*Config, error) {
 		return c, err
 	}
 	if err := json.Unmarshal(b, c); err != nil {
-		return c, err
+		// a type error leaves c partially decoded: fall back to pure defaults
+		d := Default()
+		d.path = path
+		return d, err
 	}
-	c.path = path
 	c.normalize()
 	return c, nil
 }
@@ -155,161 +276,25 @@ func (c *Config) Clone() *Config {
 	return &n
 }
 
+// oneOf returns v if it is one of allowed, else def.
+func oneOf[T comparable](v, def T, allowed []T) T {
+	if slices.Contains(allowed, v) {
+		return v
+	}
+	return def
+}
+
+// normalize replaces invalid values with the defaults.
 func (c *Config) normalize() {
 	d := Default()
-	if !validRule(c.Rule) {
-		c.Rule = d.Rule
+	c.Rule = oneOf(c.Rule, d.Rule, Rules)
+	c.Conflict = oneOf(c.Conflict, d.Conflict, Conflicts)
+	if !slices.ContainsFunc(i18n.Languages, func(l i18n.Language) bool { return l.Code == c.Language }) {
+		c.Language = "" // follow the system
 	}
-	switch c.Language {
-	case "", "en", "zh":
-	default:
-		c.Language = ""
-	}
-	if !validConflict(c.Conflict) {
-		c.Conflict = d.Conflict
-	}
-	fix := func(a *Action, s Shape, def Action) {
-		if !ValidAction(s, *a) {
-			*a = def
-		}
-	}
-	fix(&c.SingleFile, ShapeSingleFile, d.SingleFile)
-	fix(&c.SingleDir, ShapeSingleDir, d.SingleDir)
-	fix(&c.Nested, ShapeNested, d.Nested)
-	fix(&c.Multiple, ShapeMultiple, d.Multiple)
-}
-
-func validRule(p Rule) bool {
-	switch p {
-	case RuleDefault, RuleParent, RuleHere, RuleAsk, RulePerType:
-		return true
-	}
-	return false
-}
-
-func validConflict(c Conflict) bool {
-	switch c {
-	case ConflictAsk, ConflictRename, ConflictOverwrite, ConflictSkip, ConflictReplace:
-		return true
-	}
-	return false
-}
-
-// ActionsFor lists the actions available for a content shape, in display order.
-func ActionsFor(s Shape) []Action {
-	switch s {
-	case ShapeSingleDir:
-		return []Action{ActParent, ActHere, ActNoFolders, ActAsk}
-	case ShapeNested:
-		return []Action{ActParent, ActHere, ActNoFolders, ActParentOnly, ActTopOnly, ActAsk}
-	default: // single file, multiple: no folders of their own to drop
-		return []Action{ActParent, ActHere, ActAsk}
-	}
-}
-
-// ValidAction reports whether a is offered for shape s.
-func ValidAction(s Shape, a Action) bool {
-	for _, x := range ActionsFor(s) {
-		if x == a {
-			return true
-		}
-	}
-	return false
-}
-
-// ActionLabel is the short English label (translate with i18n.T) of an action for a shape.
-func ActionLabel(s Shape, a Action) string {
-	switch a {
-	case ActParent:
-		return i18n.M("Create parent folder")
-	case ActHere:
-		return i18n.M("Extract here")
-	case ActNoFolders:
-		return i18n.M("No folders")
-	case ActParentOnly:
-		return i18n.M("Only create parent folder")
-	case ActTopOnly:
-		return i18n.M("Only keep top folder")
-	case ActAsk:
-		return i18n.M("Ask every time")
-	}
-	return string(a)
-}
-
-// ActionDesc is the English description (translate with i18n.T) of an action for a shape.
-func ActionDesc(s Shape, a Action) string {
-	switch a {
-	case ActParent:
-		return i18n.M("Put the content into a new folder named after the archive")
-	case ActHere:
-		switch s {
-		case ShapeNested:
-			return i18n.M("Keep the nested folders as they are")
-		case ShapeSingleDir:
-			return i18n.M("Keep the content folder as it is")
-		}
-		return i18n.M("Put the content straight into the destination")
-	case ActNoFolders:
-		return i18n.M("Drop the content folders; their items go straight into the destination")
-	case ActParentOnly:
-		return i18n.M("New folder named after the archive; the nested folders are dropped")
-	case ActTopOnly:
-		return i18n.M("Keep the top folder only; the inner nested folders are dropped")
-	case ActAsk:
-		return i18n.M("Show the content tree every time and choose which levels to keep")
-	}
-	return ""
-}
-
-// ShapeSample is a sample content of an archive x.zip for a shape
-// (not translated), used in hints and examples.
-func ShapeSample(s Shape) string {
-	switch s {
-	case ShapeSingleFile:
-		return "file.txt"
-	case ShapeSingleDir:
-		return "A/{…}"
-	case ShapeNested:
-		return "A/B/…/{…}"
-	default:
-		return "{a, b, C/}"
-	}
-}
-
-// ActionResult is what ShapeSample(s) of x.zip becomes in the destination
-// with action a (not translated); "" for ActAsk.
-func ActionResult(s Shape, a Action) string {
-	type k struct {
-		s Shape
-		a Action
-	}
-	return map[k]string{
-		{ShapeSingleFile, ActParent}:   "x/file.txt",
-		{ShapeSingleFile, ActHere}:     "file.txt",
-		{ShapeSingleDir, ActParent}:    "x/A/{…}",
-		{ShapeSingleDir, ActHere}:      "A/{…}",
-		{ShapeSingleDir, ActNoFolders}: "{…}",
-		{ShapeNested, ActParent}:       "x/A/B/…/{…}",
-		{ShapeNested, ActHere}:         "A/B/…/{…}",
-		{ShapeNested, ActNoFolders}:    "{…}",
-		{ShapeNested, ActParentOnly}:   "x/{…}",
-		{ShapeNested, ActTopOnly}:      "A/{…}",
-		{ShapeMultiple, ActParent}:     "x/{a, b, C/}",
-		{ShapeMultiple, ActHere}:       "{a, b, C/}",
-	}[k{s, a}]
-}
-
-// DefaultAction is the smart choice used by RuleDefault.
-func DefaultAction(s Shape) Action {
-	switch s {
-	case ShapeSingleFile:
-		return ActHere
-	case ShapeSingleDir:
-		return ActHere
-	case ShapeNested:
-		return ActTopOnly
-	default:
-		return ActParent
+	for _, s := range []Shape{ShapeSingleFile, ShapeSingleDir, ShapeNested, ShapeMultiple} {
+		a := c.ShapeAction(s)
+		*a = oneOf(*a, DefaultAction(s), ActionsFor(s))
 	}
 }
 

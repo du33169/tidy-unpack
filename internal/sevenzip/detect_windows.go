@@ -3,13 +3,14 @@
 package sevenzip
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
 	"syscall"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"tidyunpack/internal/fsutil"
 	"tidyunpack/internal/i18n"
 )
 
@@ -55,7 +56,7 @@ func Detect() (Detection, bool) {
 		for _, v := range []string{"Path64", "Path"} {
 			if dir, _, err := k.GetStringValue(v); err == nil && dir != "" {
 				p := filepath.Join(dir, "7z.exe")
-				if isFile(p) {
+				if fsutil.IsFile(p) {
 					k.Close()
 					return Detection{p, i18n.M("registry")}, true
 				}
@@ -64,18 +65,14 @@ func Detect() (Detection, bool) {
 		k.Close()
 	}
 
-	for _, p := range []string{
-		`C:\Program Files\7-Zip\7z.exe`,
-		`C:\Program Files (x86)\7-Zip\7z.exe`,
-	} {
-		if isFile(p) {
+	for _, id := range []*windows.KNOWNFOLDERID{windows.FOLDERID_ProgramFiles, windows.FOLDERID_ProgramFilesX86} {
+		dir, err := windows.KnownFolderPath(id, 0)
+		if err != nil {
+			continue
+		}
+		if p := filepath.Join(dir, "7-Zip", "7z.exe"); fsutil.IsFile(p) {
 			return Detection{p, i18n.M("default install location")}, true
 		}
 	}
 	return Detection{}, false
-}
-
-func isFile(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
 }

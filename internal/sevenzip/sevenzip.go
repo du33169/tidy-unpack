@@ -56,14 +56,10 @@ func Version(exe string) (string, error) {
 // Extract extracts archive into outDir. progress (0..100) may be nil.
 // password "" means "no password known".
 func Extract(ctx context.Context, exe, archivePath, outDir, password string, progress func(int)) error {
-	pw := password
-	if pw == "" {
-		pw = noPassword
-	}
 	args := []string{
 		"x", archivePath,
 		"-o" + outDir,
-		"-p" + pw,
+		"-p" + pw(password),
 		"-y", "-aoa",
 		"-bso0", "-bsp1", "-bse2",
 		"-sccUTF-8", "-scsUTF-8",
@@ -81,19 +77,8 @@ func Extract(ctx context.Context, exe, archivePath, outDir, password string, pro
 		return fmt.Errorf("%s: %w", i18n.T("Failed to start 7z"), err)
 	}
 	readProgress(stdout, progress)
-	err = cmd.Wait()
-	msg := strings.TrimSpace(stderr.String())
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if rePassword.MatchString(msg) {
-			return ErrPassword
-		}
-		if msg == "" {
-			msg = err.Error()
-		}
-		return fmt.Errorf("%s: %s", i18n.T("7z failed"), firstLines(msg, 6))
+	if err := cmd.Wait(); err != nil {
+		return cmdError(ctx, err, stderr.String())
 	}
 	if progress != nil {
 		progress(100)

@@ -18,6 +18,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"golang.org/x/sys/windows"
 )
 
 type (
@@ -74,10 +75,11 @@ func NewTheme() *Theme {
 
 // loadFonts loads Microsoft YaHei (CJK) from the Windows font folder.
 func loadFonts() ([]font.FontFace, bool) {
-	dir := filepath.Join(os.Getenv("WINDIR"), "Fonts")
-	if os.Getenv("WINDIR") == "" {
-		dir = `C:\Windows\Fonts`
+	win, err := windows.GetSystemWindowsDirectory()
+	if err != nil {
+		win = `C:\Windows`
 	}
+	dir := filepath.Join(win, "Fonts")
 	var faces []font.FontFace
 	// Segoe UI for Latin text; Microsoft YaHei UI supplies CJK glyphs
 	// through the shaper's font fallback.

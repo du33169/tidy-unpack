@@ -3,7 +3,6 @@ package ui
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -16,6 +15,7 @@ import (
 	"tidyunpack/internal/archive"
 	"tidyunpack/internal/config"
 	"tidyunpack/internal/engine"
+	"tidyunpack/internal/fsutil"
 	"tidyunpack/internal/sevenzip"
 )
 
@@ -70,11 +70,7 @@ func modeLabel(m planMode, an *engine.Analysis) string {
 	if m == modeCustom {
 		return M("Custom")
 	}
-	shape := config.ShapeMultiple
-	if an != nil {
-		shape = an.Shape
-	}
-	return config.ActionLabel(shape, config.Action(m))
+	return config.ActionLabel(config.Action(m))
 }
 
 type planItem struct {
@@ -150,7 +146,7 @@ func (p *planner) empty() bool { return len(p.items) == 0 }
 func (p *planner) Add(paths []string) {
 	var files []string
 	for _, f := range paths {
-		if st, err := os.Stat(f); err == nil && !st.IsDir() {
+		if fsutil.IsFile(f) {
 			files = append(files, f)
 		}
 	}
@@ -393,7 +389,7 @@ func (p *planner) result(it *planItem) *engine.Node {
 		n := &engine.Node{Name: c, Dir: true}
 		path = filepath.Join(path, c)
 		it.resBadges[n] = badgeNew
-		if exists(path) {
+		if fsutil.Exists(path) {
 			it.resBadges[n] = badgeExists
 		}
 		parent.Children = []*engine.Node{n}
@@ -405,18 +401,13 @@ func (p *planner) result(it *planItem) *engine.Node {
 	parent.Truncated = payload.Truncated
 	if len(comps) == 0 {
 		for _, c := range payload.Children {
-			if exists(filepath.Join(target, c.Name)) {
+			if fsutil.Exists(filepath.Join(target, c.Name)) {
 				it.resBadges[c] = badgeExists
 			}
 		}
 	}
 	it.resRoot = root
 	return root
-}
-
-func exists(p string) bool {
-	_, err := os.Lstat(p)
-	return err == nil
 }
 
 // ---- layout ---------------------------------------------------------------

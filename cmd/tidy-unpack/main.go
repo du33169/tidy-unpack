@@ -15,6 +15,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 
 	"gioui.org/app"
 	"github.com/ncruces/zenity"
@@ -84,13 +85,10 @@ func main() {
 }
 
 func parseMode(m string, cfg *config.Config) (config.Rule, bool) {
-	switch m {
-	case "", "auto":
+	if m == "" || m == "auto" {
 		return cfg.Rule, true
 	}
-	switch r := config.Rule(m); r {
-	case config.RuleDefault, config.RuleParent, config.RuleHere, config.RuleAsk:
-		return r, true
-	}
-	return "", false
+	// "per-type" is only reachable through "auto" (it needs the settings)
+	r := config.Rule(m)
+	return r, r != config.RulePerType && slices.Contains(config.Rules, r)
 }

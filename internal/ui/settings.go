@@ -425,7 +425,7 @@ func (s *settings) shapeGroup(gtx C, th *Theme, i int, shape config.Shape, title
 	actions := config.ActionsFor(shape)
 	segs := make([]segment, len(actions))
 	for i, a := range actions {
-		segs[i] = segment{string(a), T(config.ActionLabel(shape, a))}
+		segs[i] = segment{string(a), T(config.ActionLabel(a))}
 	}
 	desc := shapeDesc(shape, config.Action(enum.Value))
 	heading := func(gtx C) D {

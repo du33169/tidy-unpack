@@ -1,10 +1,11 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"tidyunpack/internal/config"
@@ -68,17 +69,26 @@ func classify(root *Node) (Analysis, error) {
 	return a, nil
 }
 
+// compareEntries is the display order of a tree level: folders first, then
+// case-insensitive by name.
+func compareEntries(aDir, bDir bool, aName, bName string) int {
+	if aDir != bDir {
+		if aDir {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Compare(strings.ToLower(aName), strings.ToLower(bName))
+}
+
 func scan(path, name string, budget *int) *Node {
 	n := &Node{Name: name, Dir: true}
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		return n
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].IsDir() != entries[j].IsDir() {
-			return entries[i].IsDir()
-		}
-		return strings.ToLower(entries[i].Name()) < strings.ToLower(entries[j].Name())
+	slices.SortFunc(entries, func(a, b os.DirEntry) int {
+		return compareEntries(a.IsDir(), b.IsDir(), a.Name(), b.Name())
 	})
 	for _, e := range entries {
 		if *budget <= 0 {
@@ -148,7 +158,7 @@ func (k Keep) Components(archiveName string, chain []string) []string {
 // Preview returns the folders created above the payload and the number of
 // payload entries, for showing the result of a Keep choice.
 func Preview(k Keep, archiveName string, a Analysis) (components []string, entries int) {
-	if p := payloadNode(a); p != nil {
+	if p := Payload(a); p != nil {
 		entries = len(p.Children)
 	}
 	return k.Components(archiveName, a.Chain), entries
@@ -156,22 +166,11 @@ func Preview(k Keep, archiveName string, a Analysis) (components []string, entri
 
 // Equal reports whether two Keep values are the same.
 func (k Keep) Equal(o Keep) bool {
-	if k.Archive != o.Archive || len(k.Levels) != len(o.Levels) {
-		return false
-	}
-	for i := range k.Levels {
-		if k.Levels[i] != o.Levels[i] {
-			return false
-		}
-	}
-	return true
+	return k.Archive == o.Archive && slices.Equal(k.Levels, o.Levels)
 }
 
 // Payload is the node whose children are the actual content.
-func Payload(a Analysis) *Node { return payloadNode(a) }
-
-// payloadNode is the node whose children are the actual content.
-func payloadNode(a Analysis) *Node {
+func Payload(a Analysis) *Node {
 	n := a.Root
 	for range a.Chain {
 		if len(n.Children) != 1 {

@@ -3,7 +3,7 @@ package engine
 import (
 	"context"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 
 	"tidyunpack/internal/archive"
@@ -75,12 +75,8 @@ func split(p string) (parent, name string) {
 }
 
 func sortTree(n *Node) {
-	sort.Slice(n.Children, func(i, j int) bool {
-		a, b := n.Children[i], n.Children[j]
-		if a.Dir != b.Dir {
-			return a.Dir
-		}
-		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+	slices.SortFunc(n.Children, func(a, b *Node) int {
+		return compareEntries(a.Dir, b.Dir, a.Name, b.Name)
 	})
 	for _, c := range n.Children {
 		if c.Dir {

@@ -20,6 +20,7 @@ import (
 
 	"tidyunpack/internal/archive"
 	"tidyunpack/internal/config"
+	"tidyunpack/internal/fsutil"
 	"tidyunpack/internal/i18n"
 	"tidyunpack/internal/sevenzip"
 	"tidyunpack/internal/winx"
@@ -236,7 +237,7 @@ func singleTar(dir string) (string, bool) {
 
 // place moves src to dst, resolving conflicts. Returns the final path.
 func (r *Runner) place(src, dst string) (string, error) {
-	if !exists(dst) {
+	if !fsutil.Exists(dst) {
 		return dst, os.Rename(src, dst)
 	}
 	mode := r.opt.Config.Conflict
@@ -313,13 +314,8 @@ func uniqueName(p string) string {
 	}
 	for i := 1; ; i++ {
 		c := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", stem, i, ext))
-		if !exists(c) {
+		if !fsutil.Exists(c) {
 			return c
 		}
 	}
-}
-
-func exists(p string) bool {
-	_, err := os.Lstat(p)
-	return err == nil
 }
