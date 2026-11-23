@@ -30,9 +30,7 @@ type MenuItem struct {
 
 var MenuItems = []MenuItem{
 	{"01auto", i18n.M("Auto extract"), "auto"},
-	{"02parent", i18n.M("Extract and create parent folder"), "parent"},
-	{"03here", i18n.M("Extract here"), "here"},
-	{"04ask", i18n.M("Choose how to extract…"), "ask"},
+	{"02ask", i18n.M("Interactive extract…"), "ask"},
 }
 
 // MenuState describes the registration.
@@ -71,8 +69,30 @@ func ContextMenuState(exe string) MenuState {
 }
 
 // ContextMenuLabelsStale reports whether the registered labels differ from
-// the current ones (renamed entry, or language changed in another instance).
+// the current ones (renamed entry, removed entries, or language changed in
+// another instance).
 func ContextMenuLabelsStale() bool {
+	// Obsolete entries of older versions must be gone as well.
+	if sk, err := registry.OpenKey(registry.CURRENT_USER,
+		classesPath(".zip")+`\shell`, registry.ENUMERATE_SUB_KEYS); err == nil {
+		subs, _ := sk.ReadSubKeyNames(-1)
+		sk.Close()
+		if len(subs) != len(MenuItems) {
+			return true
+		}
+		for _, s := range subs {
+			known := false
+			for _, it := range MenuItems {
+				if strings.EqualFold(s, it.Key) {
+					known = true
+					break
+				}
+			}
+			if !known {
+				return true
+			}
+		}
+	}
 	for _, it := range MenuItems {
 		k, err := registry.OpenKey(registry.CURRENT_USER,
 			classesPath(".zip")+`\shell\`+it.Key, registry.QUERY_VALUE)

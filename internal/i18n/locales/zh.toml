@@ -100,13 +100,13 @@
 "default install location" = "默认安装位置"
 "selected manually" = "手动指定"
 "Add to the Explorer context menu" = "添加到资源管理器右键菜单"
-"Auto extract / Extract into archive-name folder / Extract flattened / Choose how to extract… (on Windows 11 under \"Show more options\")" = "自动解压 / 解压到压缩文件名文件夹 / 展平解压 / 选择解压方式…（Windows 11 位于「显示更多选项」）"
+"Auto extract / Interactive extract… (on Windows 11 under \"Show more options\")" = "自动解压 / 交互式解压...（Windows 11 位于「显示更多选项」）"
 "Use another 7-Zip" = "更换 7-Zip"
 "Could not add the context menu:" = "添加右键菜单失败："
 
 # ---- context menu ------------------------------------------------------------
 "Auto extract" = "自动解压"
-"Choose how to extract…" = "选择解压方式…"
+"Interactive extract…" = "交互式解压..."
 
 # ---- settings ------------------------------------------------------------
 "Changes are saved automatically." = "修改后自动保存。"
@@ -218,4 +218,3 @@
 "x/a.txt exists → replaced by the new a.txt; other files in x are kept" = "x/a.txt 已存在 → 替换为新的 a.txt，x 中其它文件保留"
 "x/a.txt exists → the old one is kept; the other new files are added to x" = "x/a.txt 已存在 → 保留旧的，其它新文件加入 x"
 "x exists → the old x goes to the Recycle Bin and the new x takes its place" = "x 已存在 → 旧的 x 移到回收站，新的 x 放到原位置"
-"Extract and create parent folder" = "解压并创建父文件夹"
