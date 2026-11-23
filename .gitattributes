@@ -6,3 +6,7 @@
 # Windows batch files need CRLF to run reliably.
 *.cmd text eol=crlf
 *.bat text eol=crlf
+
+# Inno Setup scripts / language files: CRLF (and UTF-8 with BOM).
+*.iss text eol=crlf
+*.isl text eol=crlf

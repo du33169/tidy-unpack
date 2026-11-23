@@ -13,12 +13,15 @@ test = { cmd = "go test ./...", description = "Run unit tests" }
 # Collect license texts into internal/ui/licenses (generated, git-ignored) for embedding.
 licenses = { cmd = "go run ./tools/genlicenses", description = "Generate the embedded license texts" }
 # Release build: GUI subsystem (no console window), stripped.
-build = { cmd = "go build -trimpath -ldflags \"-s -w -H windowsgui -X main.version=0.1.0\" -o bin/tidy-unpack.exe ./cmd/tidy-unpack", depends-on = ["licenses"], description = "Build bin/tidy-unpack.exe" }
+build = { cmd = "go build -trimpath -ldflags \"-s -w -H windowsgui -X main.version=$APP_VERSION\" -o bin/tidy-unpack.exe ./cmd/tidy-unpack", depends-on = ["licenses"], description = "Build bin/tidy-unpack.exe" }
 # Debug build: console subsystem so logs / panics are visible.
 build-debug = { cmd = "go build -o bin/tidy-unpack-debug.exe ./cmd/tidy-unpack", depends-on = ["licenses"], description = "Build bin/tidy-unpack-debug.exe (console)" }
 # Distribution build: release exe compressed with UPX into dist/ (bin/ stays uncompressed).
 # UPX is not on conda-forge for win-64, so it must be on PATH (e.g. MSYS2 `pacman -S mingw-w64-ucrt-x86_64-upx`).
 upx = { cmd = "mkdir -p dist && upx --best --lzma -q --force-overwrite -o dist/tidy-unpack.exe bin/tidy-unpack.exe", depends-on = ["build"], description = "Build, then UPX-compress to dist/tidy-unpack.exe" }
+# Installer: per-user Inno Setup package of the uncompressed bin/tidy-unpack.exe → dist/tidy-unpack-<version>-setup.exe.
+# Inno Setup 7 is not on conda-forge, so ISCC.exe must be on PATH (e.g. `winget install JRSoftware.InnoSetup`, then add its folder).
+installer = { cmd = "ISCC /Qp /DAppVersion=$APP_VERSION installer\\tidy-unpack.iss", depends-on = ["build"], description = "Build, then package the Inno Setup installer into dist/" }
 # `pixi run start` opens the GUI; `pixi run start -- --mode ask x.zip` extracts.
 start = { cmd = "bin\\tidy-unpack.exe", depends-on = ["build"], description = "Build and run the release exe" }
 dev = { cmd = "bin\\tidy-unpack-debug.exe", depends-on = ["build-debug"], description = "Build and run the debug exe with console output" }
@@ -30,6 +33,8 @@ clean = { cmd = "rm -rf bin dist .tmp", description = "Remove build output and t
 go = ">=1.26"
 
 [activation.env]
+# Single source of the app version for the exe and the installer (keep [workspace] version in sync).
+APP_VERSION = "0.1.0"
 GOTOOLCHAIN = "local" # always the Go from this environment, never a downloaded one
 CGO_ENABLED = "0"
 

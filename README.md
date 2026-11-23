@@ -15,6 +15,7 @@ project (`GOMODCACHE=%PIXI_PROJECT_ROOT%\.cache\go\pkg\mod`, `GOCACHE=...`) or t
 | `pixi run start` | Build, then open the GUI |
 | `pixi run dev -- --mode ask x.zip` | Debug build, then extract with arguments |
 | `pixi run test` / `vet` / `fmt` / `tidy` | Tests (end-to-end tests use the installed 7-Zip) / checks |
+| `pixi run installer` | Per-user installer → `dist/tidy-unpack-<version>-setup.exe` (needs Inno Setup 7 `ISCC` on PATH; see `installer/tidy-unpack.iss`) |
 | `pixi run install-menu` / `uninstall-menu` | Add / remove the Explorer context menu for `bin/tidy-unpack.exe` |
 
 ## Usage
