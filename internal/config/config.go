@@ -5,6 +5,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,11 @@ import (
 
 const FileName = "tidy-unpack.json"
 
+// Version is the settings file format version. Bump it on every incompatible
+// layout change; files with another version are not migrated but replaced by
+// the defaults.
+const Version = 1
+
 // Rule is the auto extraction rule: how "Auto extract" lays out the content.
 type Rule string
 
@@ -22,7 +28,7 @@ const (
 	RuleParent  Rule = "parent"   // always create a parent folder named after the archive
 	RuleHere    Rule = "here"     // extract here: content as it is, no parent folder
 	RuleAsk     Rule = "ask"      // ask every time
-	RulePerType Rule = "per-type" // per content shape, see Config.SingleFile …
+	RulePerType Rule = "per-type" // per content shape, see Config.Rule.PerType …
 )
 
 // Rules lists every valid Rule.
@@ -192,36 +198,70 @@ func DefaultAction(s Shape) Action { return s.info().def }
 
 // ---- config file ----------------------------------------------------------
 
-// Config is persisted as JSON.
+// Config is persisted as JSON, grouped in nested sections.
 type Config struct {
-	Language       string `json:"language"` // "" = follow system, "en", "zh"
-	SevenZipPath   string `json:"sevenZipPath"`
-	DeleteOriginal bool   `json:"deleteOriginal"`
-	// AutoNested (continuous extraction): when a run ends with a single
-	// archive (archive.NestedExtensions) put directly in the destination,
-	// a new complete run is started on it, e.g. x.tar.gz → x.tar → content.
-	AutoNested bool     `json:"autoNested"`
-	Conflict   Conflict `json:"conflict"`
-	Rule       Rule     `json:"rule"`
-	SingleFile Action   `json:"singleFile"`
-	SingleDir  Action   `json:"singleDir"`
-	Nested     Action   `json:"nested"`
-	Multiple   Action   `json:"multiple"`
+	Version     int                 `json:"version"` // always Version, see Load
+	UI          UISettings          `json:"ui"`
+	Integration IntegrationSettings `json:"integration"`
+	Behavior    BehaviorSettings    `json:"behavior"`
+	Rule        RuleSettings        `json:"rule"`
 
 	path string
+}
+
+// UISettings are the interface preferences.
+type UISettings struct {
+	Language string `json:"language"` // "" = follow system, "en", "zh"
+}
+
+// IntegrationSettings describe external tools.
+type IntegrationSettings struct {
+	SevenZipPath string `json:"sevenZipPath"`
+}
+
+// BehaviorSettings control what happens around an extraction.
+type BehaviorSettings struct {
+	DeleteArchiveAfterExtract bool `json:"deleteArchiveAfterExtract"`
+	// ExtractNestedArchives (continuous extraction): when a run ends with a
+	// single archive (archive.NestedExtensions) put directly in the
+	// destination, a new complete run is started on it, e.g.
+	// x.tar.gz → x.tar → content.
+	ExtractNestedArchives bool     `json:"extractNestedArchives"`
+	OnConflict            Conflict `json:"onConflict"`
+}
+
+// RuleSettings is the auto extraction rule and its per-shape actions.
+type RuleSettings struct {
+	Global  Rule           `json:"global"`
+	PerType PerTypeActions `json:"perType"` // used when Global is RulePerType
+}
+
+// PerTypeActions holds the action chosen for each content shape.
+type PerTypeActions struct {
+	SingleFile    Action `json:"singleFile"`
+	SingleFolder  Action `json:"singleFolder"`
+	NestedFolders Action `json:"nestedFolders"`
+	MultipleItems Action `json:"multipleItems"`
 }
 
 // Default returns the built-in defaults. 7-Zip path is intentionally empty so
 // the first-run wizard kicks in.
 func Default() *Config {
 	return &Config{
-		AutoNested: true,
-		Conflict:   ConflictAsk,
-		Rule:       RuleDefault,
-		SingleFile: DefaultAction(ShapeSingleFile),
-		SingleDir:  DefaultAction(ShapeSingleDir),
-		Nested:     DefaultAction(ShapeNested),
-		Multiple:   DefaultAction(ShapeMultiple),
+		Version: Version,
+		Behavior: BehaviorSettings{
+			ExtractNestedArchives: true,
+			OnConflict:            ConflictAsk,
+		},
+		Rule: RuleSettings{
+			Global: RuleDefault,
+			PerType: PerTypeActions{
+				SingleFile:    DefaultAction(ShapeSingleFile),
+				SingleFolder:  DefaultAction(ShapeSingleDir),
+				NestedFolders: DefaultAction(ShapeNested),
+				MultipleItems: DefaultAction(ShapeMultiple),
+			},
+		},
 	}
 }
 
@@ -248,6 +288,14 @@ func Load(path string) (*Config, error) {
 	}
 	if err != nil {
 		return c, err
+	}
+	// another format version (or none: a pre-versioning file) is not
+	// migrated, the defaults are used instead
+	var probe struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(b, &probe); err == nil && probe.Version != Version {
+		return c, fmt.Errorf("unsupported settings version %d (expected %d)", probe.Version, Version)
 	}
 	if err := json.Unmarshal(b, c); err != nil {
 		// a type error leaves c partially decoded: fall back to pure defaults
@@ -292,10 +340,11 @@ func oneOf[T comparable](v, def T, allowed []T) T {
 // normalize replaces invalid values with the defaults.
 func (c *Config) normalize() {
 	d := Default()
-	c.Rule = oneOf(c.Rule, d.Rule, Rules)
-	c.Conflict = oneOf(c.Conflict, d.Conflict, Conflicts)
-	if !slices.ContainsFunc(i18n.Languages, func(l i18n.Language) bool { return l.Code == c.Language }) {
-		c.Language = "" // follow the system
+	c.Version = Version
+	c.Rule.Global = oneOf(c.Rule.Global, d.Rule.Global, Rules)
+	c.Behavior.OnConflict = oneOf(c.Behavior.OnConflict, d.Behavior.OnConflict, Conflicts)
+	if !slices.ContainsFunc(i18n.Languages, func(l i18n.Language) bool { return l.Code == c.UI.Language }) {
+		c.UI.Language = "" // follow the system
 	}
 	for _, s := range []Shape{ShapeSingleFile, ShapeSingleDir, ShapeNested, ShapeMultiple} {
 		a := c.ShapeAction(s)
@@ -322,12 +371,12 @@ func (c *Config) Resolve(p Rule, s Shape) Action {
 func (c *Config) ShapeAction(s Shape) *Action {
 	switch s {
 	case ShapeSingleFile:
-		return &c.SingleFile
+		return &c.Rule.PerType.SingleFile
 	case ShapeSingleDir:
-		return &c.SingleDir
+		return &c.Rule.PerType.SingleFolder
 	case ShapeNested:
-		return &c.Nested
+		return &c.Rule.PerType.NestedFolders
 	default:
-		return &c.Multiple
+		return &c.Rule.PerType.MultipleItems
 	}
 }

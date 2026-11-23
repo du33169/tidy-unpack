@@ -38,7 +38,7 @@ func main() {
 	ui.Version = version
 
 	cfg, cfgErr := config.Load(*cfgPath)
-	i18n.Set(cfg.Language)
+	i18n.Set(cfg.UI.Language)
 
 	if *install || *uninstall {
 		exe, _ := os.Executable()
@@ -86,7 +86,7 @@ func main() {
 
 func parseMode(m string, cfg *config.Config) (config.Rule, bool) {
 	if m == "" || m == "auto" {
-		return cfg.Rule, true
+		return cfg.Rule.Global, true
 	}
 	// "per-type" is only reachable through "auto" (it needs the settings)
 	r := config.Rule(m)

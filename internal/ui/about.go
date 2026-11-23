@@ -136,7 +136,7 @@ func (a *about) Layout(gtx C, th *Theme) D {
 			return Card(gtx, func(gtx C) D {
 				sz := T("Not found")
 				if ver != "" {
-					sz = ver + " · " + a.st.cfg.SevenZipPath
+					sz = ver + " · " + a.st.cfg.Integration.SevenZipPath
 				}
 				return col(gtx,
 					layout.Rigid(th.Heading(T("Information")).Layout),

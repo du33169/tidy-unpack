@@ -56,7 +56,7 @@ type Reporter func(stage string, pct int)
 // Options for one batch.
 type Options struct {
 	Config   *config.Config
-	Rule     config.Rule // usually Config.Rule, overridden by --mode
+	Rule     config.Rule // usually Config.Rule.Global, overridden by --mode
 	DestDir  string      // where results go; "" = next to each archive
 	Prompter Prompter
 }
@@ -66,7 +66,7 @@ type Result struct {
 	Outputs []string
 	Deleted bool
 	// Next is the archive to extract next with a new run (continuous
-	// extraction, Config.AutoNested), or "".
+	// extraction, Config.Behavior.ExtractNestedArchives), or "".
 	Next string
 }
 
@@ -83,7 +83,7 @@ type Plan struct {
 	Keep           *Keep // layout chosen for the analysis the preview saw
 	ChainLen       int   // len(Analysis.Chain) of that analysis
 	DeleteOriginal *bool
-	Continue       *bool // continuous extraction for this run (else Config.AutoNested)
+	Continue       *bool // continuous extraction for this run (else Config.Behavior.ExtractNestedArchives)
 	Password       string
 }
 
@@ -129,7 +129,7 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 
 	// 3. decide
 	act := cfg.Resolve(r.opt.Rule, an.Shape)
-	deleteOrig := cfg.DeleteOriginal
+	deleteOrig := cfg.Behavior.DeleteArchiveAfterExtract
 	if plan.DeleteOriginal != nil {
 		deleteOrig = *plan.DeleteOriginal
 	}
@@ -191,7 +191,7 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 		}
 		res.Deleted = true
 	}
-	cont := cfg.AutoNested
+	cont := cfg.Behavior.ExtractNestedArchives
 	if plan.Continue != nil {
 		cont = *plan.Continue
 	}
@@ -227,7 +227,7 @@ func (r *Runner) extract(ctx context.Context, archivePath, outDir, password, dis
 			return err
 		}
 		report(stage, 0)
-		err := sevenzip.Extract(ctx, r.opt.Config.SevenZipPath, archivePath, outDir, password,
+		err := sevenzip.Extract(ctx, r.opt.Config.Integration.SevenZipPath, archivePath, outDir, password,
 			func(p int) { report(stage, p) })
 		if !errors.Is(err, sevenzip.ErrPassword) {
 			return err
@@ -245,7 +245,7 @@ func (r *Runner) place(src, dst string) (string, error) {
 	if !fsutil.Exists(dst) {
 		return dst, os.Rename(src, dst)
 	}
-	mode := r.opt.Config.Conflict
+	mode := r.opt.Config.Behavior.OnConflict
 	if r.sticky != "" {
 		mode = r.sticky
 	}

@@ -137,7 +137,7 @@ func TestRunEndToEnd(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg := config.Default()
-			cfg.SevenZipPath = det.Path
+			cfg.Integration.SevenZipPath = det.Path
 			r := NewRunner(Options{Config: cfg, Rule: c.rule, Prompter: noPrompt{}})
 			if _, err := r.Run(context.Background(), archive.Resolve([]string{arc})[0], nil); err != nil {
 				t.Fatal(err)
@@ -165,9 +165,9 @@ func TestRunEndToEnd(t *testing.T) {
 		}
 		mk(t, out, "A/old.txt") // pre-existing target
 		cfg := config.Default()
-		cfg.SevenZipPath = det.Path
-		cfg.Conflict = config.ConflictRename
-		cfg.DeleteOriginal = false
+		cfg.Integration.SevenZipPath = det.Path
+		cfg.Behavior.OnConflict = config.ConflictRename
+		cfg.Behavior.DeleteArchiveAfterExtract = false
 		r := NewRunner(Options{Config: cfg, Rule: config.RuleDefault, Prompter: noPrompt{}})
 		res, err := r.Run(context.Background(), archive.Resolve([]string{gz})[0], nil)
 		if err != nil {
@@ -223,7 +223,7 @@ func TestPasswordRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := config.Default()
-		cfg.SevenZipPath = det.Path
+		cfg.Integration.SevenZipPath = det.Path
 		asked := 0
 		r := NewRunner(Options{Config: cfg, Rule: config.RuleDefault, Prompter: pwPrompt{asked: &asked}})
 		if _, err := r.Run(context.Background(), archive.Resolve([]string{arc})[0], nil); err != nil {
@@ -272,9 +272,9 @@ func TestResultNext(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg := config.Default()
-			cfg.SevenZipPath = det.Path
-			cfg.AutoNested = c.auto
-			cfg.SingleFile = c.single
+			cfg.Integration.SevenZipPath = det.Path
+			cfg.Behavior.ExtractNestedArchives = c.auto
+			cfg.Rule.PerType.SingleFile = c.single
 			r := NewRunner(Options{Config: cfg, Rule: config.RulePerType, Prompter: noPrompt{}})
 			res, err := r.Run(context.Background(), archive.Resolve([]string{outer})[0], nil)
 			if err != nil {
@@ -291,7 +291,7 @@ func TestResultNext(t *testing.T) {
 	}
 }
 
-// The preview's checkbox (Plan.Continue) overrides Config.AutoNested.
+// The preview's checkbox (Plan.Continue) overrides Config.Behavior.ExtractNestedArchives.
 func TestPlanContinueOverrides(t *testing.T) {
 	det, ok := sevenzip.Detect()
 	if !ok {
@@ -308,9 +308,9 @@ func TestPlanContinueOverrides(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := config.Default()
-		cfg.SevenZipPath = det.Path
-		cfg.AutoNested = c.auto
-		cfg.SingleFile = config.ActHere
+		cfg.Integration.SevenZipPath = det.Path
+		cfg.Behavior.ExtractNestedArchives = c.auto
+		cfg.Rule.PerType.SingleFile = config.ActHere
 		r := NewRunner(Options{Config: cfg, Rule: config.RulePerType, Prompter: noPrompt{}})
 		cont := c.cont
 		res, err := r.RunPlan(context.Background(), archive.Resolve([]string{outer})[0], Plan{Continue: &cont}, nil)

@@ -27,27 +27,27 @@ type home struct {
 func newHome(st *state, t *tasks, onSettings func()) *home {
 	h := &home{st: st, tasks: t, onSettings: onSettings}
 	h.list.Axis = layout.Vertical
-	h.planner = newPlanner(st, st.cfg.Rule)
+	h.planner = newPlanner(st, st.cfg.Rule.Global)
 	h.planner.onExtract = func(items []*planItem, dest string, opt batchOptions) {
 		sets, plans := jobsFor(items, opt)
-		t.AddPlanned(sets, plans, st.cfg.Rule, dest)
+		t.AddPlanned(sets, plans, st.cfg.Rule.Global, dest)
 	}
 	// continuous extraction is a new command under the global rule: with
 	// "ask" it goes to the preview, otherwise it is queued right away
 	t.onNext = func(path string) {
-		if needsChoice(st.cfg, st.cfg.Rule) {
-			h.planner.rule = st.cfg.Rule
+		if needsChoice(st.cfg, st.cfg.Rule.Global) {
+			h.planner.rule = st.cfg.Rule.Global
 			h.planner.Add([]string{path})
 			return
 		}
-		t.Add([]string{path}, st.cfg.Rule, "")
+		t.Add([]string{path}, st.cfg.Rule.Global, "")
 	}
 	return h
 }
 
 // AddFiles adds dropped / picked files for preview (UI goroutine).
 func (h *home) AddFiles(paths []string) {
-	h.planner.rule = h.st.cfg.Rule
+	h.planner.rule = h.st.cfg.Rule.Global
 	h.planner.Add(paths)
 }
 
@@ -66,7 +66,7 @@ func (h *home) update(gtx C) {
 			}
 			h.st.refreshWith(d.Path)
 			h.st.post(func() {
-				h.st.cfg.SevenZipPath = d.Path
+				h.st.cfg.Integration.SevenZipPath = d.Path
 				h.st.save()
 			})
 		})
@@ -205,7 +205,7 @@ func (h *home) dropZone(gtx C, th *Theme, height int) D {
 // when 7-Zip or the context menu needs attention.
 func (h *home) statusBar(gtx C, th *Theme) D {
 	ver, _, menu := h.st.status()
-	path := h.st.cfg.SevenZipPath
+	path := h.st.cfg.Integration.SevenZipPath
 	if h.st.busy() {
 		gtx = gtx.Disabled()
 	}

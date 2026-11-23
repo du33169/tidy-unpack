@@ -42,7 +42,7 @@ func needsWizard(st *state) bool { return !st.sevenZipOK() }
 // applyDetection runs on the UI goroutine.
 func (w *wizard) applyDetection(d sevenzip.Detection, ok bool) {
 	if ok {
-		w.st.cfg.SevenZipPath = d.Path
+		w.st.cfg.Integration.SevenZipPath = d.Path
 		w.found, w.errMsg = d.Source, ""
 		w.path.SetText(d.Path)
 		w.st.refreshWith(d.Path)
@@ -87,7 +87,7 @@ func (w *wizard) Layout(gtx C, th *Theme) D {
 					w.errMsg = T("Not a usable 7z executable:") + " " + err.Error()
 					return
 				}
-				w.st.cfg.SevenZipPath = p
+				w.st.cfg.Integration.SevenZipPath = p
 				w.found, w.errMsg = M("selected manually"), ""
 				w.step = 1
 			})
@@ -212,7 +212,7 @@ func (w *wizard) step1(gtx C, th *Theme) D {
 	return col(gtx,
 		layout.Rigid(func(gtx C) D { return th.Status(gtx, true, T("7-Zip {{.Version}} found", "Version", ver)) }),
 		vgap(4),
-		layout.Rigid(th.Small(w.st.cfg.SevenZipPath+"  ·  "+T("Source: {{.Source}}", "Source", T(w.found))).Layout),
+		layout.Rigid(th.Small(w.st.cfg.Integration.SevenZipPath+"  ·  "+T("Source: {{.Source}}", "Source", T(w.found))).Layout),
 		vgap(16),
 		layout.Rigid(Divider),
 		vgap(16),

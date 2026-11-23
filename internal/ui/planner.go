@@ -155,8 +155,8 @@ type planner struct {
 func newPlanner(st *state, rule config.Rule) *planner {
 	p := &planner{st: st, rule: rule, busySlot: make(chan struct{}, 2)}
 	p.files.Axis = layout.Vertical
-	p.del.Value = st.cfg.DeleteOriginal
-	p.cont.Value = st.cfg.AutoNested
+	p.del.Value = st.cfg.Behavior.DeleteArchiveAfterExtract
+	p.cont.Value = st.cfg.Behavior.ExtractNestedArchives
 	return p
 }
 
@@ -181,8 +181,8 @@ func (p *planner) Add(paths []string) {
 		seen[strings.ToLower(it.set.First)] = true
 	}
 	if len(p.items) == 0 {
-		p.del.Value = p.st.cfg.DeleteOriginal
-		p.cont.Value = p.st.cfg.AutoNested
+		p.del.Value = p.st.cfg.Behavior.DeleteArchiveAfterExtract
+		p.cont.Value = p.st.cfg.Behavior.ExtractNestedArchives
 	}
 	for _, s := range archive.Resolve(files) {
 		if seen[strings.ToLower(s.First)] {
@@ -202,7 +202,7 @@ func (p *planner) inspect(it *planItem) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	it.cancel, it.loading, it.err, it.locked = cancel, true, "", false
-	exe, set, pw := p.st.cfg.SevenZipPath, it.set, it.password
+	exe, set, pw := p.st.cfg.Integration.SevenZipPath, it.set, it.password
 	go func() {
 		select {
 		case p.busySlot <- struct{}{}:
@@ -393,7 +393,7 @@ func (p *planner) update(gtx C) {
 	}
 	if p.extract.Clicked(gtx) && len(p.items) > 0 && p.onExtract != nil {
 		items := p.items
-		opt := batchOptions{DeleteOriginal: p.del.Value, Continue: p.st.cfg.AutoNested}
+		opt := batchOptions{DeleteOriginal: p.del.Value, Continue: p.st.cfg.Behavior.ExtractNestedArchives}
 		if p.anyContinues() { // the checkbox is shown: it decides
 			opt.Continue = p.cont.Value
 		}

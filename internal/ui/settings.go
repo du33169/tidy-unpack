@@ -119,23 +119,23 @@ func newSettings(st *state) *settings {
 // load copies config values into widgets.
 func (s *settings) load() {
 	c := s.st.cfg
-	s.lang.Value = c.Language
+	s.lang.Value = c.UI.Language
 	if s.lang.Value == "" {
 		s.lang.Value = "system"
 	}
-	s.path.SetText(c.SevenZipPath)
-	s.pathSynced = c.SevenZipPath
-	s.rule.Value = string(c.Rule)
+	s.path.SetText(c.Integration.SevenZipPath)
+	s.pathSynced = c.Integration.SevenZipPath
+	s.rule.Value = string(c.Rule.Global)
 	for i, si := range shapeInfo {
 		s.shapes[i].Value = string(*c.ShapeAction(si.s))
 	}
-	s.conflict.Value = string(c.Conflict)
-	s.del.Value = c.DeleteOriginal
-	s.nested.Value = c.AutoNested
+	s.conflict.Value = string(c.Behavior.OnConflict)
+	s.del.Value = c.Behavior.DeleteArchiveAfterExtract
+	s.nested.Value = c.Behavior.ExtractNestedArchives
 }
 
 func (s *settings) setSevenZip(p string) {
-	s.st.cfg.SevenZipPath = p
+	s.st.cfg.Integration.SevenZipPath = p
 	s.st.save()
 	s.st.refresh()
 }
@@ -144,16 +144,16 @@ func (s *settings) update(gtx C) {
 	c := s.st.cfg
 	changed := false
 	// config may have been changed elsewhere (wizard / home "Detect")
-	if c.SevenZipPath != s.pathSynced {
-		s.path.SetText(c.SevenZipPath)
-		s.pathSynced = c.SevenZipPath
+	if c.Integration.SevenZipPath != s.pathSynced {
+		s.path.SetText(c.Integration.SevenZipPath)
+		s.pathSynced = c.Integration.SevenZipPath
 	}
 	for {
 		ev, ok := s.path.Update(gtx)
 		if !ok {
 			break
 		}
-		if _, ok := ev.(widget.ChangeEvent); ok && s.path.Text() != c.SevenZipPath {
+		if _, ok := ev.(widget.ChangeEvent); ok && s.path.Text() != c.Integration.SevenZipPath {
 			s.pathSynced = s.path.Text()
 			s.setSevenZip(s.pathSynced)
 		}
@@ -182,7 +182,7 @@ func (s *settings) update(gtx C) {
 		})
 	}
 	if s.rule.Update(gtx) {
-		c.Rule = config.Rule(s.rule.Value)
+		c.Rule.Global = config.Rule(s.rule.Value)
 		changed = true
 	}
 	for i, si := range shapeInfo {
@@ -192,15 +192,15 @@ func (s *settings) update(gtx C) {
 		}
 	}
 	if s.conflict.Update(gtx) {
-		c.Conflict = config.Conflict(s.conflict.Value)
+		c.Behavior.OnConflict = config.Conflict(s.conflict.Value)
 		changed = true
 	}
 	if s.del.Update(gtx) {
-		c.DeleteOriginal = s.del.Value
+		c.Behavior.DeleteArchiveAfterExtract = s.del.Value
 		changed = true
 	}
 	if s.nested.Update(gtx) {
-		c.AutoNested = s.nested.Value
+		c.Behavior.ExtractNestedArchives = s.nested.Value
 		changed = true
 	}
 	if s.menu.Update(gtx) {
@@ -444,7 +444,7 @@ func (s *settings) shapeGroup(gtx C, th *Theme, i int, shape config.Shape, title
 	if !custom {
 		// show the effective action, read-only
 		enum = &s.shown[i]
-		enum.Value = string(s.st.cfg.Resolve(s.st.cfg.Rule, shape))
+		enum.Value = string(s.st.cfg.Resolve(s.st.cfg.Rule.Global, shape))
 		gtx = gtx.Disabled()
 	}
 	actions := config.ActionsFor(shape)

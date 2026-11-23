@@ -70,7 +70,7 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 		}
 		plan.Add(files)
 	}
-	t.onNext = func(path string) { run([]string{path}, cfg.Rule) }
+	t.onNext = func(path string) { run([]string{path}, cfg.Rule.Global) }
 	start := func() { run(files, rule) }
 	defer t.shutdown()
 	defer func() {

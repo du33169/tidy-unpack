@@ -175,7 +175,7 @@ func (t *tasks) follow(j *job, next string) {
 		if t.onNext != nil {
 			t.onNext(next)
 		} else {
-			t.Add([]string{next}, t.st.cfg.Rule, "")
+			t.Add([]string{next}, t.st.cfg.Rule.Global, "")
 		}
 	})
 }

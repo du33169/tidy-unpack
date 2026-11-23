@@ -45,7 +45,7 @@ func newState(cfg *config.Config, w *app.Window) *state {
 		exe = p
 	}
 	s := &state{cfg: cfg, exe: exe, win: w, posted: make(chan func(), 64)}
-	s.refreshWith(cfg.SevenZipPath)
+	s.refreshWith(cfg.Integration.SevenZipPath)
 	return s
 }
 
@@ -109,7 +109,7 @@ func (s *state) refreshWith(sevenZip string) {
 
 // refresh re-checks the status in the background.
 func (s *state) refresh() {
-	p := s.cfg.SevenZipPath
+	p := s.cfg.Integration.SevenZipPath
 	s.background(func() { s.refreshWith(p) })
 }
 
@@ -137,7 +137,7 @@ func (s *state) save() {
 // setMenu installs / removes the context menu in the background; done (may
 // be nil) receives the error on the background goroutine.
 func (s *state) setMenu(on bool, done func(error)) {
-	p := s.cfg.SevenZipPath
+	p := s.cfg.Integration.SevenZipPath
 	s.background(func() {
 		var err error
 		if on {
@@ -155,7 +155,7 @@ func (s *state) setMenu(on bool, done func(error)) {
 // setLanguage switches the UI language, and re-registers the context menu so
 // its labels follow.
 func (s *state) setLanguage(code string) {
-	s.cfg.Language = code
+	s.cfg.UI.Language = code
 	s.save()
 	i18n.Set(code)
 	if _, _, menu := s.status(); menu == winx.MenuInstalled {
