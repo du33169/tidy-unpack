@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"tidyunpack/internal/archive"
@@ -41,7 +40,6 @@ func TestInspectMatchesExtraction(t *testing.T) {
 		{"single-dir", ".zip", []string{"A/x.txt", "A/y.txt"}, config.ShapeSingleDir},
 		{"single-file", ".zip", []string{"f.txt"}, config.ShapeSingleFile},
 		{"multi", ".7z", []string{"a.txt", "D/b.txt"}, config.ShapeMultiple},
-		{"targz", ".tar", []string{"P/Q/x.txt", "P/Q/w.txt"}, config.ShapeNested},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -51,14 +49,6 @@ func TestInspectMatchesExtraction(t *testing.T) {
 			arc := filepath.Join(tmp, "pkg"+c.ext)
 			if err := addArchive(det.Path, arc, src); err != nil {
 				t.Fatal(err)
-			}
-			if c.name == "targz" {
-				gz := arc + ".gz"
-				if err := run7z(det.Path, "a", "-tgzip", gz, arc); err != nil {
-					t.Fatal(err)
-				}
-				os.Remove(arc)
-				arc = gz
 			}
 			set := archive.Resolve([]string{arc})[0]
 			got, err := Inspect(context.Background(), det.Path, set, "")
@@ -77,9 +67,6 @@ func TestInspectMatchesExtraction(t *testing.T) {
 			flatten(want.Root, "", &wantTree)
 			if !reflect.DeepEqual(gotTree, wantTree) || !reflect.DeepEqual(got.Chain, want.Chain) {
 				t.Errorf("listing %v chain %v\nextracted %v chain %v", gotTree, got.Chain, wantTree, want.Chain)
-			}
-			if c.name == "targz" && !strings.HasSuffix(arc, ".tar.gz") {
-				t.Fatal("bad fixture")
 			}
 		})
 	}

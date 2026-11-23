@@ -2,12 +2,15 @@
 //
 //  1. 7z extracts the archive into a hidden staging dir next to it
 //     (same volume, so later moves are cheap renames);
-//  2. compressed tarballs (.tar.gz …) are unwrapped once more;
-//  3. the content is classified (single file / single dir / nested / multiple);
-//  4. the configured action (or the user's choice) decides which wrapper
+//  2. the content is classified (single file / single dir / nested / multiple);
+//  3. the configured action (or the user's choice) decides which wrapper
 //     levels are kept;
-//  5. results are moved into place, resolving name conflicts;
-//  6. optionally the original archive (all volumes) goes to the recycle bin.
+//  4. results are moved into place, resolving name conflicts;
+//  5. optionally the original archive (all volumes) goes to the recycle bin.
+//
+// Continuous extraction is not part of a run: when the result is a single
+// archive placed directly in the destination, Result.Next names it and the
+// caller starts a new, complete run on it under the global rule.
 package engine
 
 import (
@@ -62,6 +65,9 @@ type Options struct {
 type Result struct {
 	Outputs []string
 	Deleted bool
+	// Next is the archive to extract next with a new run (continuous
+	// extraction, Config.AutoNested), or "".
+	Next string
 }
 
 // Runner runs jobs sequentially; it remembers "apply to all" conflict answers.
@@ -77,6 +83,7 @@ type Plan struct {
 	Keep           *Keep // layout chosen for the analysis the preview saw
 	ChainLen       int   // len(Analysis.Chain) of that analysis
 	DeleteOriginal *bool
+	Continue       *bool // continuous extraction for this run (else Config.AutoNested)
 	Password       string
 }
 
@@ -108,55 +115,19 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 	outDir := filepath.Join(staging, "o")
 
 	// 1. extract, asking for a password when needed
-	password := plan.Password
-	for attempt := 0; ; attempt++ {
-		os.RemoveAll(extractDir)
-		if err := os.Mkdir(extractDir, 0o755); err != nil {
-			return res, err
-		}
-		report(i18n.T("Extracting"), 0)
-		err = sevenzip.Extract(ctx, cfg.SevenZipPath, set.First, extractDir, password,
-			func(p int) { report(i18n.T("Extracting"), p) })
-		if errors.Is(err, sevenzip.ErrPassword) {
-			pw, ok := r.opt.Prompter.Password(name, attempt > 0)
-			if !ok {
-				return res, ErrCanceled
-			}
-			password = pw
-			continue
-		}
-		if err != nil {
-			return res, err
-		}
-		break
+	if err := r.extract(ctx, set.First, extractDir, plan.Password, name, report); err != nil {
+		return res, err
 	}
 
-	// 2. .tar.gz and friends: unwrap the inner tar
-	root := extractDir
-	if archive.IsStreamWrapper(set.First) {
-		if inner, ok := singleTar(extractDir); ok {
-			report(i18n.T("Extracting inner tar"), 0)
-			innerDir := filepath.Join(staging, "t")
-			if err := os.Mkdir(innerDir, 0o755); err != nil {
-				return res, err
-			}
-			if err := sevenzip.Extract(ctx, cfg.SevenZipPath, inner, innerDir, "",
-				func(p int) { report(i18n.T("Extracting inner tar"), p) }); err != nil {
-				return res, err
-			}
-			os.RemoveAll(extractDir)
-			root = innerDir
-		}
-	}
-
-	// 3. classify
+	// 2. classify
 	report(i18n.T("Organizing"), -1)
+	root := extractDir
 	an, err := Analyze(root)
 	if err != nil {
 		return res, err
 	}
 
-	// 4. decide
+	// 3. decide
 	act := cfg.Resolve(r.opt.Rule, an.Shape)
 	deleteOrig := cfg.DeleteOriginal
 	if plan.DeleteOriginal != nil {
@@ -183,7 +154,7 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 		keep = KeepFor(act, len(an.Chain))
 	}
 
-	// 5. build the final shape inside staging, then move into place
+	// 4. build the final shape inside staging, then move into place
 	payload := filepath.Join(append([]string{root}, an.Chain...)...)
 	target := filepath.Join(append([]string{outDir}, keep.Components(name, an.Chain)...)...)
 	if err := os.MkdirAll(target, 0o755); err != nil {
@@ -212,7 +183,7 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 		}
 	}
 
-	// 6. delete the original archive
+	// 5. delete the original archive
 	if deleteOrig {
 		report(i18n.T("Deleting the original archive"), -1)
 		if err := winx.Recycle(set.Volumes...); err != nil {
@@ -220,19 +191,53 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 		}
 		res.Deleted = true
 	}
+	cont := cfg.AutoNested
+	if plan.Continue != nil {
+		cont = *plan.Continue
+	}
+	res.Next = nextArchive(res.Outputs, dest, cont)
 	report(i18n.T("Done"), 100)
 	return res, nil
 }
 
-func singleTar(dir string) (string, bool) {
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 || entries[0].IsDir() {
-		return "", false
+// nextArchive returns the archive to extract next (see Result.Next): the
+// only output when it is a file in the continuous extraction list
+// (archive.IsNested) placed directly in dest, else "".
+func nextArchive(outputs []string, dest string, auto bool) string {
+	if !auto || len(outputs) != 1 {
+		return ""
 	}
-	if !strings.EqualFold(filepath.Ext(entries[0].Name()), ".tar") {
-		return "", false
+	p := outputs[0]
+	if !strings.EqualFold(filepath.Dir(p), filepath.Clean(dest)) || !archive.IsNested(p) {
+		return ""
 	}
-	return filepath.Join(dir, entries[0].Name()), true
+	if st, err := os.Stat(p); err != nil || st.IsDir() {
+		return ""
+	}
+	return p
+}
+
+// extract runs 7z on archivePath into a fresh outDir, asking for a password
+// (naming the archive displayName) until it works or the user cancels.
+func (r *Runner) extract(ctx context.Context, archivePath, outDir, password, displayName string, report Reporter) error {
+	stage := i18n.T("Extracting")
+	for attempt := 0; ; attempt++ {
+		os.RemoveAll(outDir)
+		if err := os.Mkdir(outDir, 0o755); err != nil {
+			return err
+		}
+		report(stage, 0)
+		err := sevenzip.Extract(ctx, r.opt.Config.SevenZipPath, archivePath, outDir, password,
+			func(p int) { report(stage, p) })
+		if !errors.Is(err, sevenzip.ErrPassword) {
+			return err
+		}
+		pw, ok := r.opt.Prompter.Password(displayName, attempt > 0)
+		if !ok {
+			return ErrCanceled
+		}
+		password = pw
+	}
 }
 
 // place moves src to dst, resolving conflicts. Returns the final path.

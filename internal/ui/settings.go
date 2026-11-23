@@ -1,11 +1,14 @@
 package ui
 
 import (
+	"strings"
+
 	"gioui.org/layout"
 	"gioui.org/text"
 	"gioui.org/widget"
 	"github.com/ncruces/zenity"
 
+	"tidyunpack/internal/archive"
 	"tidyunpack/internal/config"
 	"tidyunpack/internal/i18n"
 	"tidyunpack/internal/sevenzip"
@@ -23,6 +26,7 @@ type settings struct {
 	shown          [4]widget.Enum // read-only display of the effective action
 	conflict       widget.Enum
 	del            widget.Bool
+	nested         widget.Bool
 	menu           widget.Bool
 	menuErr        string
 	list           widget.List
@@ -127,6 +131,7 @@ func (s *settings) load() {
 	}
 	s.conflict.Value = string(c.Conflict)
 	s.del.Value = c.DeleteOriginal
+	s.nested.Value = c.AutoNested
 }
 
 func (s *settings) setSevenZip(p string) {
@@ -192,6 +197,10 @@ func (s *settings) update(gtx C) {
 	}
 	if s.del.Update(gtx) {
 		c.DeleteOriginal = s.del.Value
+		changed = true
+	}
+	if s.nested.Update(gtx) {
+		c.AutoNested = s.nested.Value
 		changed = true
 	}
 	if s.menu.Update(gtx) {
@@ -409,6 +418,22 @@ func (s *settings) behaviorCard(gtx C, th *Theme) D {
 				}),
 				hgap(12),
 				layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.del) }),
+			)
+		},
+		func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx C) D {
+					return col(gtx,
+						layout.Rigid(th.Subheading(T("Continuous extraction")).Layout),
+						vgap(4),
+						layout.Rigid(th.Muted(T("If the result is a single archive (e.g. the .tar of a .tar.gz), extract it again with the auto extraction rule.")).Layout),
+						vgap(4),
+						layout.Rigid(th.Muted(T("Formats: {{.List}}",
+							"List", strings.Join(archive.NestedExtensions, " "))).Layout),
+					)
+				}),
+				hgap(12),
+				layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.nested) }),
 			)
 		},
 	)

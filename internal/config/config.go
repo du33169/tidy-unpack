@@ -194,15 +194,19 @@ func DefaultAction(s Shape) Action { return s.info().def }
 
 // Config is persisted as JSON.
 type Config struct {
-	Language       string   `json:"language"` // "" = follow system, "en", "zh"
-	SevenZipPath   string   `json:"sevenZipPath"`
-	DeleteOriginal bool     `json:"deleteOriginal"`
-	Conflict       Conflict `json:"conflict"`
-	Rule           Rule     `json:"rule"`
-	SingleFile     Action   `json:"singleFile"`
-	SingleDir      Action   `json:"singleDir"`
-	Nested         Action   `json:"nested"`
-	Multiple       Action   `json:"multiple"`
+	Language       string `json:"language"` // "" = follow system, "en", "zh"
+	SevenZipPath   string `json:"sevenZipPath"`
+	DeleteOriginal bool   `json:"deleteOriginal"`
+	// AutoNested (continuous extraction): when a run ends with a single
+	// archive (archive.NestedExtensions) put directly in the destination,
+	// a new complete run is started on it, e.g. x.tar.gz → x.tar → content.
+	AutoNested bool     `json:"autoNested"`
+	Conflict   Conflict `json:"conflict"`
+	Rule       Rule     `json:"rule"`
+	SingleFile Action   `json:"singleFile"`
+	SingleDir  Action   `json:"singleDir"`
+	Nested     Action   `json:"nested"`
+	Multiple   Action   `json:"multiple"`
 
 	path string
 }
@@ -211,6 +215,7 @@ type Config struct {
 // the first-run wizard kicks in.
 func Default() *Config {
 	return &Config{
+		AutoNested: true,
 		Conflict:   ConflictAsk,
 		Rule:       RuleDefault,
 		SingleFile: DefaultAction(ShapeSingleFile),

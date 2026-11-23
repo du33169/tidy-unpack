@@ -34,45 +34,6 @@ func List(ctx context.Context, exe, archivePath, password string) ([]Entry, erro
 	return parseListing(bytes.NewReader(out)), nil
 }
 
-// ListInnerTar lists the tar inside a compressed tarball (.tar.gz …) by
-// streaming the decompressed data into a second 7z: "7z x -so | 7z l -si -ttar".
-// The whole outer stream is decompressed, so this can take a while.
-func ListInnerTar(ctx context.Context, exe, archivePath, password string) ([]Entry, error) {
-	outer := exec.CommandContext(ctx, exe, "x", "-so", "-p"+pw(password), "-sccUTF-8", archivePath)
-	inner := exec.CommandContext(ctx, exe, "l", "-slt", "-ba", "-si", "-ttar", "-sccUTF-8")
-	hide(outer)
-	hide(inner)
-	var errOuter, errInner bytes.Buffer
-	outer.Stderr, inner.Stderr = &errOuter, &errInner
-	pipe, err := outer.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	inner.Stdin = pipe
-	var out bytes.Buffer
-	inner.Stdout = &out
-	if err := outer.Start(); err != nil {
-		return nil, fmt.Errorf("%s: %w", i18n.T("Failed to start 7z"), err)
-	}
-	if err := inner.Start(); err != nil {
-		outer.Process.Kill()
-		outer.Wait()
-		return nil, fmt.Errorf("%s: %w", i18n.T("Failed to start 7z"), err)
-	}
-	errI := inner.Wait()
-	if errI != nil {
-		outer.Process.Kill() // inner gave up; don't decompress the rest
-	}
-	errO := outer.Wait()
-	if errO != nil && errI != nil {
-		return nil, cmdError(ctx, errO, errOuter.String())
-	}
-	if errI != nil {
-		return nil, cmdError(ctx, errI, errInner.String())
-	}
-	return parseListing(&out), nil
-}
-
 func pw(p string) string {
 	if p == "" {
 		return noPassword

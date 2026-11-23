@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"path"
 	"slices"
 	"strings"
 
@@ -10,20 +9,12 @@ import (
 	"tidyunpack/internal/sevenzip"
 )
 
-// Inspect analyzes an archive from its listing, without extracting it, so
-// the result can be previewed. Compressed tarballs are looked into.
+// Inspect analyzes an archive from its listing ("7z l"), without extracting
+// anything, so the result can be previewed.
 func Inspect(ctx context.Context, exe string, set archive.Set, password string) (Analysis, error) {
 	entries, err := sevenzip.List(ctx, exe, set.First, password)
 	if err != nil {
 		return Analysis{}, err
-	}
-	if archive.IsStreamWrapper(set.First) && len(entries) == 1 && !entries[0].Dir &&
-		strings.EqualFold(path.Ext(entries[0].Path), ".tar") {
-		if inner, err := sevenzip.ListInnerTar(ctx, exe, set.First, password); err == nil {
-			entries = inner
-		} else if ctx.Err() != nil {
-			return Analysis{}, err
-		}
 	}
 	return FromEntries(entries)
 }

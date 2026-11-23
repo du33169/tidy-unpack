@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gioui.org/font"
@@ -107,6 +108,23 @@ func (it *planItem) keep() engine.Keep {
 	return k
 }
 
+// continues reports whether extracting it with the current layout triggers
+// continuous extraction: the content is a single archive file
+// (archive.IsNested) put directly in the destination, without a folder.
+func (it *planItem) continues() bool {
+	if it.an == nil || it.an.Shape != config.ShapeSingleFile ||
+		len(it.keep().Components(it.name, it.an.Chain)) > 0 {
+		return false
+	}
+	p := engine.Payload(*it.an)
+	return p != nil && len(p.Children) == 1 && !p.Children[0].Dir && archive.IsNested(p.Children[0].Name)
+}
+
+// anyContinues reports whether the continuous extraction checkbox applies.
+func (p *planner) anyContinues() bool {
+	return slices.ContainsFunc(p.items, (*planItem).continues)
+}
+
 func (it *planItem) setKeep(k engine.Keep) {
 	it.checks[0].Value = k.Archive
 	for i, v := range k.Levels {
@@ -123,13 +141,14 @@ type planner struct {
 
 	mode     widget.Enum
 	del      widget.Bool
+	cont     widget.Bool // continuous extraction for this batch
 	files    widget.List
 	busySlot chan struct{} // limits concurrent 7z listings
 
 	add, clear, applyAll, chooseDest, resetDest, extract widget.Clickable
 
 	// onExtract receives the items to extract; the planner is cleared after.
-	onExtract func(items []*planItem, dest string, deleteOriginal bool)
+	onExtract func(items []*planItem, dest string, opt batchOptions)
 	compact   bool // hide the add / clear buttons (choose window)
 }
 
@@ -137,7 +156,14 @@ func newPlanner(st *state, rule config.Rule) *planner {
 	p := &planner{st: st, rule: rule, busySlot: make(chan struct{}, 2)}
 	p.files.Axis = layout.Vertical
 	p.del.Value = st.cfg.DeleteOriginal
+	p.cont.Value = st.cfg.AutoNested
 	return p
+}
+
+// batchOptions are the planner's per-batch checkboxes.
+type batchOptions struct {
+	DeleteOriginal bool
+	Continue       bool
 }
 
 func (p *planner) empty() bool { return len(p.items) == 0 }
@@ -156,6 +182,7 @@ func (p *planner) Add(paths []string) {
 	}
 	if len(p.items) == 0 {
 		p.del.Value = p.st.cfg.DeleteOriginal
+		p.cont.Value = p.st.cfg.AutoNested
 	}
 	for _, s := range archive.Resolve(files) {
 		if seen[strings.ToLower(s.First)] {
@@ -366,8 +393,12 @@ func (p *planner) update(gtx C) {
 	}
 	if p.extract.Clicked(gtx) && len(p.items) > 0 && p.onExtract != nil {
 		items := p.items
+		opt := batchOptions{DeleteOriginal: p.del.Value, Continue: p.st.cfg.AutoNested}
+		if p.anyContinues() { // the checkbox is shown: it decides
+			opt.Continue = p.cont.Value
+		}
 		p.items, p.cur = nil, 0
-		p.onExtract(items, p.dest, p.del.Value)
+		p.onExtract(items, p.dest, opt)
 	}
 }
 
@@ -706,6 +737,14 @@ func (p *planner) footer(gtx C, th *Theme) D {
 				layout.Rigid(func(gtx C) D {
 					return th.Checkbox(gtx, &p.del, T("Delete the original archive afterwards (to the Recycle Bin)"))
 				}),
+				layout.Rigid(func(gtx C) D {
+					if !p.anyContinues() {
+						return D{}
+					}
+					return layout.Inset{Left: 16}.Layout(gtx, func(gtx C) D {
+						return th.Checkbox(gtx, &p.cont, T("Then extract the inner archive too"))
+					})
+				}),
 				layout.Flexed(1, layout.Spacer{}.Layout),
 				layout.Rigid(func(gtx C) D {
 					if len(p.items) == 0 || !p.st.sevenZipOK() {
@@ -723,16 +762,16 @@ func (p *planner) footer(gtx C, th *Theme) D {
 }
 
 // jobsFor converts planner items into engine plans.
-func jobsFor(items []*planItem, deleteOriginal bool) ([]archive.Set, []engine.Plan) {
+func jobsFor(items []*planItem, opt batchOptions) ([]archive.Set, []engine.Plan) {
 	sets := make([]archive.Set, len(items))
 	plans := make([]engine.Plan, len(items))
 	for i, it := range items {
 		if it.cancel != nil {
 			it.cancel()
 		}
-		del := deleteOriginal
+		del, cont := opt.DeleteOriginal, opt.Continue
 		sets[i] = it.set
-		plans[i] = engine.Plan{DeleteOriginal: &del, Password: it.password}
+		plans[i] = engine.Plan{DeleteOriginal: &del, Continue: &cont, Password: it.password}
 		if it.an != nil {
 			k := it.keep()
 			plans[i].Keep, plans[i].ChainLen = &k, len(it.an.Chain)

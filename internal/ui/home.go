@@ -28,9 +28,19 @@ func newHome(st *state, t *tasks, onSettings func()) *home {
 	h := &home{st: st, tasks: t, onSettings: onSettings}
 	h.list.Axis = layout.Vertical
 	h.planner = newPlanner(st, st.cfg.Rule)
-	h.planner.onExtract = func(items []*planItem, dest string, del bool) {
-		sets, plans := jobsFor(items, del)
+	h.planner.onExtract = func(items []*planItem, dest string, opt batchOptions) {
+		sets, plans := jobsFor(items, opt)
 		t.AddPlanned(sets, plans, st.cfg.Rule, dest)
+	}
+	// continuous extraction is a new command under the global rule: with
+	// "ask" it goes to the preview, otherwise it is queued right away
+	t.onNext = func(path string) {
+		if needsChoice(st.cfg, st.cfg.Rule) {
+			h.planner.rule = st.cfg.Rule
+			h.planner.Add([]string{path})
+			return
+		}
+		t.Add([]string{path}, st.cfg.Rule, "")
 	}
 	return h
 }

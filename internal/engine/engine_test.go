@@ -149,7 +149,8 @@ func TestRunEndToEnd(t *testing.T) {
 		})
 	}
 
-	// tar.gz double layer + conflict rename
+	// tar.gz double layer (two runs, following Result.Next like the task
+	// queue does) + conflict rename
 	t.Run("targz-and-rename", func(t *testing.T) {
 		src := t.TempDir()
 		mk(t, src, "A/x.txt", "A/y.txt")
@@ -166,11 +167,24 @@ func TestRunEndToEnd(t *testing.T) {
 		cfg := config.Default()
 		cfg.SevenZipPath = det.Path
 		cfg.Conflict = config.ConflictRename
+		cfg.DeleteOriginal = false
 		r := NewRunner(Options{Config: cfg, Rule: config.RuleDefault, Prompter: noPrompt{}})
-		if _, err := r.Run(context.Background(), archive.Resolve([]string{gz})[0], nil); err != nil {
+		res, err := r.Run(context.Background(), archive.Resolve([]string{gz})[0], nil)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if want := filepath.Join(out, "pkg.tar"); res.Next != want {
+			t.Fatalf("Next = %q, want %q", res.Next, want)
+		}
+		next, err := r.Run(context.Background(), archive.Resolve([]string{res.Next})[0], nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next.Next != "" {
+			t.Errorf("second run: Next = %q", next.Next)
+		}
 		os.Remove(gz)
+		os.Remove(res.Next)
 		want := []string{"A (1)/", "A (1)/x.txt", "A (1)/y.txt", "A/", "A/old.txt"}
 		if got := listTree(t, out); !reflect.DeepEqual(got, want) {
 			t.Errorf("got %v\nwant %v", got, want)
@@ -221,6 +235,90 @@ func TestPasswordRetry(t *testing.T) {
 		}
 		if got := listTree(t, out); !reflect.DeepEqual(got, []string{"A/", "A/x.txt"}) {
 			t.Errorf("%s: got %v", ext, got)
+		}
+	}
+}
+
+// Continuous extraction is not done by a run: a single archive placed
+// directly in the destination is reported in Result.Next for a new run.
+func TestResultNext(t *testing.T) {
+	det, ok := sevenzip.Detect()
+	if !ok {
+		t.Skip("7-Zip not installed")
+	}
+	cases := []struct {
+		name   string
+		inner  string // the only file in the outer zip
+		auto   bool
+		single config.Action
+		want   bool
+	}{
+		{"7z", "inner.7z", true, config.ActHere, true},
+		{"tar", "inner.tar", true, config.ActHere, true},
+		{"off", "inner.7z", false, config.ActHere, false},
+		{"iso", "disk.iso", true, config.ActHere, false},
+		{"in-folder", "inner.7z", true, config.ActParent, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			inner := filepath.Join(tmp, c.inner)
+			if err := os.WriteFile(inner, []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out := t.TempDir()
+			outer := filepath.Join(out, "outer.zip")
+			if err := run7z(det.Path, "a", outer, inner); err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.Default()
+			cfg.SevenZipPath = det.Path
+			cfg.AutoNested = c.auto
+			cfg.SingleFile = c.single
+			r := NewRunner(Options{Config: cfg, Rule: config.RulePerType, Prompter: noPrompt{}})
+			res, err := r.Run(context.Background(), archive.Resolve([]string{outer})[0], nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if c.want {
+				want = filepath.Join(out, c.inner)
+			}
+			if res.Next != want {
+				t.Errorf("Next = %q, want %q (outputs %v)", res.Next, want, res.Outputs)
+			}
+		})
+	}
+}
+
+// The preview's checkbox (Plan.Continue) overrides Config.AutoNested.
+func TestPlanContinueOverrides(t *testing.T) {
+	det, ok := sevenzip.Detect()
+	if !ok {
+		t.Skip("7-Zip not installed")
+	}
+	for _, c := range []struct{ auto, cont bool }{{true, false}, {false, true}} {
+		inner := filepath.Join(t.TempDir(), "inner.7z")
+		if err := os.WriteFile(inner, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := t.TempDir()
+		outer := filepath.Join(out, "outer.zip")
+		if err := run7z(det.Path, "a", outer, inner); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Default()
+		cfg.SevenZipPath = det.Path
+		cfg.AutoNested = c.auto
+		cfg.SingleFile = config.ActHere
+		r := NewRunner(Options{Config: cfg, Rule: config.RulePerType, Prompter: noPrompt{}})
+		cont := c.cont
+		res, err := r.RunPlan(context.Background(), archive.Resolve([]string{outer})[0], Plan{Continue: &cont}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Next != ""; got != c.cont {
+			t.Errorf("auto=%v cont=%v: Next = %q", c.auto, c.cont, res.Next)
 		}
 	}
 }

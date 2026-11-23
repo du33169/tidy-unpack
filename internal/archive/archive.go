@@ -24,14 +24,26 @@ var (
 // streamExts are single-stream compressors; "x.tar<ext>" is a compressed tarball.
 var streamExts = []string{".gz", ".bz2", ".xz", ".zst", ".lz", ".lzma", ".z"}
 
-// tarShortExts are one-extension spellings of compressed tarballs.
-var tarShortExts = []string{".tgz", ".tbz", ".tbz2", ".txz", ".tzst", ".tlz", ".taz"}
-
 // MenuExtensions are the archive extensions offered in the Explorer context
 // menu and the file picker.
 var MenuExtensions = []string{
 	".7z", ".zip", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".tbz", ".tbz2", ".xz", ".txz",
 	".zst", ".tzst", ".lzma", ".lz", ".iso", ".cab", ".arj", ".lzh", ".wim", ".001",
+}
+
+// NestedExtensions are the formats extracted again by continuous extraction:
+// pure packing / compression formats only. Disk images and installers
+// (.iso, .cab, .wim …) are usually wanted as they are, and a lone .001 is
+// an incomplete split archive, so they are left alone.
+var NestedExtensions = []string{
+	".7z", ".zip", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".tbz", ".tbz2",
+	".xz", ".txz", ".zst", ".tzst", ".lz", ".lzma",
+}
+
+// IsNested reports whether a file is extracted again by continuous
+// extraction (see NestedExtensions).
+func IsNested(name string) bool {
+	return slices.Contains(NestedExtensions, strings.ToLower(filepath.Ext(name)))
 }
 
 // Set is one logical archive (possibly multi-volume).
@@ -40,11 +52,9 @@ type Set struct {
 	Volumes []string // all files belonging to the archive (incl. First)
 }
 
-// IsStreamWrapper reports whether the archive is a single-stream compressor
-// (gz/xz/...) that typically wraps a .tar.
-func IsStreamWrapper(path string) bool {
-	ext := strings.ToLower(filepath.Ext(stripVolumeSuffix(filepath.Base(path))))
-	return slices.Contains(streamExts, ext) || slices.Contains(tarShortExts, ext)
+// IsArchive reports whether a file name has a known archive extension.
+func IsArchive(name string) bool {
+	return slices.Contains(MenuExtensions, strings.ToLower(filepath.Ext(name)))
 }
 
 func stripVolumeSuffix(name string) string {

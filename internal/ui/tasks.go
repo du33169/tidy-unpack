@@ -50,13 +50,19 @@ type tasks struct {
 	busy bool
 	list widget.List
 
+	// onNext starts continuous extraction of an archive a job left behind
+	// (engine.Result.Next) as a new, complete command under the global rule;
+	// it runs on the UI goroutine. nil: queue it right away.
+	onNext func(path string)
+	chain  map[string]int // archive path → continuous extraction depth
+
 	ctx    context.Context
 	stop   context.CancelFunc
 	worker sync.WaitGroup
 }
 
 func newTasks(st *state, host *modalHost) *tasks {
-	t := &tasks{st: st, host: host}
+	t := &tasks{st: st, host: host, chain: map[string]int{}}
 	t.ctx, t.stop = context.WithCancel(context.Background())
 	t.list.Axis = layout.Vertical
 	return t
@@ -130,6 +136,11 @@ func (t *tasks) work() {
 			t.mu.Unlock()
 			t.st.invalidate()
 		})
+		if err == nil && res.Next != "" {
+			// posted before the job is marked done, so a window that closes
+			// when everything is done sees the follow-up first
+			t.follow(j, res.Next)
+		}
 		t.mu.Lock()
 		switch {
 		case errors.Is(err, engine.ErrCanceled), errors.Is(err, context.Canceled):
@@ -143,6 +154,30 @@ func (t *tasks) work() {
 		t.st.invalidate()
 	}
 	t.st.invalidate()
+}
+
+// maxChain limits continuous extraction, as a guard against archives that
+// (indirectly) contain themselves.
+const maxChain = 8
+
+// follow starts continuous extraction of next, left behind by job j.
+func (t *tasks) follow(j *job, next string) {
+	t.mu.Lock()
+	depth := t.chain[j.set.First] + 1
+	if depth <= maxChain {
+		t.chain[next] = depth
+	}
+	t.mu.Unlock()
+	if depth > maxChain {
+		return
+	}
+	t.st.post(func() {
+		if t.onNext != nil {
+			t.onNext(next)
+		} else {
+			t.Add([]string{next}, t.st.cfg.Rule, "")
+		}
+	})
 }
 
 // shutdown cancels running work (killing 7z), answers open dialogs with

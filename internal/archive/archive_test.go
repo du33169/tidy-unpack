@@ -66,10 +66,10 @@ func TestResolveVolumes(t *testing.T) {
 	check(4, "single.zip", 1)
 }
 
-func TestStreamWrapper(t *testing.T) {
-	for in, want := range map[string]bool{"x.tar.gz": true, "x.tgz": true, "x.zip": false, "x.tar": false, "x.xz": true} {
-		if IsStreamWrapper(in) != want {
-			t.Errorf("IsStreamWrapper(%q) != %v", in, want)
+func TestIsArchive(t *testing.T) {
+	for in, want := range map[string]bool{"x.tar.gz": true, "x.TGZ": true, "x.zip": true, "x.tar": true, "x.7z": true, "x.txt": false, "x": false} {
+		if IsArchive(in) != want {
+			t.Errorf("IsArchive(%q) != %v", in, want)
 		}
 	}
 }

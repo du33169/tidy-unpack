@@ -36,29 +36,42 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 	started := false
 	var plan *planner
 
-	choose := needsChoice(cfg, rule)
-	if choose {
+	big := needsChoice(cfg, rule)
+	if big {
 		w.Option(app.Title(appName), app.Size(880, 640), app.MinSize(640, 480))
 	} else {
 		w.Option(app.Title(appName), app.Size(600, 460), app.MinSize(480, 360))
 	}
 	w.Perform(system.ActionCenter)
-	start := func() {
-		if !choose {
+	// run is one complete extraction command under rule: the command line's
+	// for the given files, the global one for continuous extraction. With
+	// "ask" the preview is shown (again) first.
+	run := func(files []string, rule config.Rule) {
+		if !needsChoice(cfg, rule) {
 			started = true
 			t.Add(files, rule, "")
 			return
 		}
+		if plan != nil { // preview already open: just add the files
+			plan.Add(files)
+			return
+		}
+		if !big { // the preview needs the larger window
+			big = true
+			w.Option(app.Size(880, 640), app.MinSize(640, 480))
+		}
 		plan = newPlanner(st, rule)
 		plan.compact = true
-		plan.onExtract = func(items []*planItem, dest string, del bool) {
-			sets, plans := jobsFor(items, del)
+		plan.onExtract = func(items []*planItem, dest string, opt batchOptions) {
+			sets, plans := jobsFor(items, opt)
 			plan = nil
 			started = true
 			t.AddPlanned(sets, plans, rule, dest)
 		}
 		plan.Add(files)
 	}
+	t.onNext = func(path string) { run([]string{path}, cfg.Rule) }
+	start := func() { run(files, rule) }
 	defer t.shutdown()
 	defer func() {
 		if plan != nil {
