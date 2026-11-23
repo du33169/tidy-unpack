@@ -1,0 +1,8 @@
+# Store text as LF in the repository and check it out as LF too (Go tools
+# write LF), regardless of the user's core.autocrlf. CRLF written by an
+# editor is normalized to LF on add, so it never shows up as a change.
+* text=auto eol=lf
+
+# Windows batch files need CRLF to run reliably.
+*.cmd text eol=crlf
+*.bat text eol=crlf
