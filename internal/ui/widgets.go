@@ -342,8 +342,9 @@ func (t *Theme) Segmented(gtx C, enum *widget.Enum, segs []segment) D {
 }
 
 // SegmentedRow lays out a title with a segmented control: on the same line
-// and right-aligned when both fit, otherwise the control goes on the next
-// line. The selected option's description (if any) is shown below.
+// when both fit, otherwise the control goes on the next line; the control is
+// always right-aligned. The selected option's description (if any) is shown
+// below.
 func (t *Theme) SegmentedRow(gtx C, title layout.Widget, enum *widget.Enum, segs []segment, desc string) D {
 	w := gtx.Constraints.Max.X
 
@@ -372,7 +373,7 @@ func (t *Theme) SegmentedRow(gtx C, title layout.Widget, enum *widget.Enum, segs
 	} else {
 		titleCall.Add(gtx.Ops)
 		y := td.Size.Y + gtx.Dp(8)
-		st := offset(gtx, 0, y)
+		st := offset(gtx, max(w-sd.Size.X, 0), y) // still right-aligned
 		segCall.Add(gtx.Ops)
 		st.Pop()
 		h = y + sd.Size.Y
