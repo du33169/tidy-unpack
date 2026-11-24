@@ -12,7 +12,10 @@ const (
 	// Key is the identifier without separators, used as a registry key.
 	Key = "TidyUnpack"
 
+	// Repo is the GitHub "owner/name" of the project.
+	Repo = "du33169/" + ID
+
 	// HomepageURL is the project page; IssuesURL is where feedback goes.
-	HomepageURL = "https://github.com/du33169/" + ID
+	HomepageURL = "https://github.com/" + Repo
 	IssuesURL   = HomepageURL + "/issues"
 )

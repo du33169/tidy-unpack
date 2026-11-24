@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -34,12 +35,13 @@ type about struct {
 	deps                        []*aboutDep
 	exeDir, cfgDir, sevenZip    widget.Clickable
 	license, homepage, feedback widget.Clickable
-	checkUpdate                 widget.Clickable
+	upd                         updateChecker
 	build                       string // version · Go · os/arch
 }
 
 func newAbout(st *state, host *modalHost) *about {
 	a := &about{st: st, host: host}
+	a.upd.st = st
 	a.list.Axis = layout.Vertical
 	// a pseudo-version already names the commit of an untagged build
 	parts := []string{Version}
@@ -54,7 +56,7 @@ func newAbout(st *state, host *modalHost) *about {
 // resetHover clears the buttons' hover/press state after a dialog closed:
 // the page was disabled meanwhile and never saw the pointer leave.
 func (a *about) resetHover() {
-	for _, c := range []*widget.Clickable{&a.exeDir, &a.cfgDir, &a.sevenZip, &a.license, &a.homepage, &a.feedback, &a.checkUpdate, &a.icons} {
+	for _, c := range []*widget.Clickable{&a.exeDir, &a.cfgDir, &a.sevenZip, &a.license, &a.homepage, &a.feedback, &a.upd.btn, &a.icons} {
 		*c = widget.Clickable{}
 	}
 	for _, d := range a.deps {
@@ -84,9 +86,7 @@ func (a *about) update(gtx C) {
 	if a.feedback.Clicked(gtx) {
 		go winx.OpenURL(issuesURL)
 	}
-	if a.checkUpdate.Clicked(gtx) {
-		// TODO: check for updates (not implemented yet)
-	}
+	a.upd.update(gtx)
 	for _, d := range a.deps {
 		if d.open.Clicked(gtx) {
 			if d.Std {
@@ -135,9 +135,7 @@ func (a *about) Layout(gtx C, th *Theme) D {
 				return col(gtx,
 					layout.Rigid(th.Heading(T("Information")).Layout),
 					vgap(10),
-					layout.Rigid(func(gtx C) D {
-						return kv(gtx, th, T("Version"), a.build, "", action{&a.checkUpdate, T("Check for updates")})
-					}),
+					layout.Rigid(func(gtx C) D { return a.upd.row(gtx, th, a.build) }),
 					layout.Rigid(func(gtx C) D {
 						return kv(gtx, th, T("License"), "GNU GPL v3.0", "", action{&a.license, T("View license")})
 					}),
@@ -202,6 +200,12 @@ type action struct {
 
 // kv is a "label  value  [badge]  [actions...]" line; long values are truncated.
 func kv(gtx C, th *Theme, label, value, badge string, actions ...action) D {
+	return kvStatus(gtx, th, label, value, badge, "", colMuted, false, actions...)
+}
+
+// kvStatus is kv with an optional colored status text before the actions,
+// which are all disabled when busy is set.
+func kvStatus(gtx C, th *Theme, label, value, badge, status string, statusCol color.NRGBA, busy bool, actions ...action) D {
 	return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {
@@ -224,9 +228,20 @@ func kv(gtx C, th *Theme, label, value, badge string, actions ...action) D {
 				return l.Layout(gtx)
 			}),
 			layout.Rigid(func(gtx C) D {
+				if status == "" {
+					return D{}
+				}
+				return layout.Inset{Left: 8}.Layout(gtx, th.Text(13, statusCol, status).Layout)
+			}),
+			layout.Rigid(func(gtx C) D {
 				children := make([]layout.FlexChild, 0, len(actions)*2)
 				for _, ac := range actions {
-					children = append(children, hgap(8), layout.Rigid(func(gtx C) D { return th.Button(gtx, ac.clk, btnGhost, ac.label) }))
+					children = append(children, hgap(8), layout.Rigid(func(gtx C) D {
+						if busy {
+							gtx = gtx.Disabled()
+						}
+						return th.Button(gtx, ac.clk, btnGhost, ac.label)
+					}))
 				}
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
 			}),

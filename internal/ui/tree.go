@@ -175,8 +175,10 @@ func (t *treeView) row(gtx C, th *Theme, r treeRow, d rowDeco) D {
 	})
 }
 
-// Badge draws a small pill label.
+// Badge draws a small pill label, sized to its label whatever the parent's
+// minimum constraints.
 func (t *Theme) Badge(gtx C, kind badgeKind, label string) D {
+	gtx.Constraints.Min = image.Point{}
 	bg, fg := colAccentSoft, colAccent
 	if kind == badgeExists {
 		bg, fg = colWarnBg, colWarn

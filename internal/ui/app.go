@@ -105,6 +105,7 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 	m.home = newHome(m.st, m.tasks, func() { m.tab = 1 })
 	m.settings = newSettings(m.st)
 	m.about = newAbout(m.st, m.host)
+	m.about.upd.start(true)
 	if openSettings {
 		m.tab = 1
 	}
@@ -267,6 +268,9 @@ func (m *mainWindow) rail(gtx C) D {
 			vgap(4),
 			layout.Rigid(func(gtx C) D { return th.NavItem(gtx, &m.nav[2], icInfo, T("About"), m.tab == 2) }),
 			layout.Flexed(1, layout.Spacer{}.Layout),
+			layout.Rigid(func(gtx C) D {
+				return layout.Inset{Left: 10, Bottom: 6}.Layout(gtx, func(gtx C) D { return m.about.upd.badgeLayout(gtx, th) })
+			}),
 			layout.Rigid(func(gtx C) D {
 				return layout.Inset{Left: 10}.Layout(gtx, th.Small(T("Version {{.Version}}", "Version", Version)).Layout)
 			}),
