@@ -121,10 +121,16 @@ func (a *about) Layout(gtx C, th *Theme) D {
 		// information
 		func(gtx C) D {
 			return Card(gtx, func(gtx C) D {
+				// the 7z.exe path is already shown in Settings; here only state
+				// that 7-Zip is an external program, not bundled
 				sz, szBadge := T("Not found"), ""
 				if ver != "" {
-					sz, szBadge = a.st.cfg.Integration.SevenZipPath, ver
+					sz, szBadge = T("Tidy Unpack requires a locally installed 7-Zip to work"), ver
 				}
+				// the settings file lives next to the program unless -config
+				// moved it elsewhere
+				exeDir, cfgDir := filepath.Dir(a.st.exe), filepath.Dir(a.st.cfg.Path())
+				sameDir := strings.EqualFold(filepath.Clean(exeDir), filepath.Clean(cfgDir))
 				return col(gtx,
 					layout.Rigid(th.Heading(T("Information")).Layout),
 					vgap(10),
@@ -138,8 +144,13 @@ func (a *about) Layout(gtx C, th *Theme) D {
 						return kv(gtx, th, T("Homepage"), strings.TrimPrefix(homepageURL, "https://"), "",
 							action{&a.homepage, T("Open")}, action{&a.feedback, T("Feedback")})
 					}),
-					layout.Rigid(func(gtx C) D { return kv(gtx, th, T("Program"), a.st.exe, "", action{&a.exeDir, T("Open folder")}) }),
 					layout.Rigid(func(gtx C) D {
+						return kv(gtx, th, T("Program folder"), exeDir, "", action{&a.exeDir, T("Open folder")})
+					}),
+					layout.Rigid(func(gtx C) D {
+						if sameDir {
+							return D{}
+						}
 						return kv(gtx, th, T("Settings file"), a.st.cfg.Path(), "", action{&a.cfgDir, T("Open folder")})
 					}),
 					layout.Rigid(func(gtx C) D { return kv(gtx, th, "7-Zip", sz, szBadge, action{&a.sevenZip, T("7-Zip website")}) }),
