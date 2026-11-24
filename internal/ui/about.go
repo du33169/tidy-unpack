@@ -10,12 +10,13 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/widget"
 
+	"tidyunpack/internal/appinfo"
 	"tidyunpack/internal/winx"
 )
 
 const (
-	homepageURL = "https://github.com/du33169/tidy-unpack"
-	issuesURL   = homepageURL + "/issues"
+	homepageURL = appinfo.HomepageURL
+	issuesURL   = appinfo.IssuesURL
 )
 
 // aboutDep is a third-party component from the generated license manifest
@@ -72,7 +73,7 @@ func (a *about) update(gtx C) {
 		go winx.OpenURL(downloadURL)
 	}
 	if a.license.Clicked(gtx) {
-		a.host.showLicense(appName, "GNU GPL v3.0", "tidy-unpack.txt")
+		a.host.showLicense(appName, "GNU GPL v3.0", appinfo.ID+".txt")
 	}
 	if a.icons.Clicked(gtx) {
 		a.host.showLicense("Material Design icons", "Apache-2.0", "material-design-icons.txt")
@@ -125,7 +126,7 @@ func (a *about) Layout(gtx C, th *Theme) D {
 				// that 7-Zip is an external program, not bundled
 				sz, szBadge := T("Not found"), ""
 				if ver != "" {
-					sz, szBadge = T("Tidy Unpack requires a locally installed 7-Zip to work"), ver
+					sz, szBadge = T("{{.App}} requires a locally installed 7-Zip to work", "App", appName), ver
 				}
 				// the settings file lives next to the program unless -config
 				// moved it elsewhere
@@ -163,7 +164,7 @@ func (a *about) Layout(gtx C, th *Theme) D {
 				children := []layout.FlexChild{
 					layout.Rigid(th.Heading(T("Open-source components")).Layout),
 					vgap(4),
-					layout.Rigid(th.Muted(T("Tidy Unpack is built with these libraries.")).Layout),
+					layout.Rigid(th.Muted(T("{{.App}} is built with these libraries.", "App", appName)).Layout),
 					vgap(8),
 				}
 				for _, d := range a.deps {

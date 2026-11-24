@@ -20,6 +20,7 @@ import (
 	"gioui.org/app"
 	"github.com/ncruces/zenity"
 
+	"tidyunpack/internal/appinfo"
 	"tidyunpack/internal/config"
 	"tidyunpack/internal/i18n"
 	"tidyunpack/internal/ui"
@@ -61,7 +62,7 @@ func main() {
 	if cfgErr != nil {
 		// keep going with defaults, but tell the user
 		zenity.Warning(i18n.T("Could not read the settings, using defaults:")+"\n"+cfgErr.Error(),
-			zenity.Title("Tidy Unpack"))
+			zenity.Title(appinfo.Name))
 	}
 
 	rule, ok := parseMode(*mode, cfg)

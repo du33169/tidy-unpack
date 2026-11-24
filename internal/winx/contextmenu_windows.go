@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/sys/windows/registry"
 
+	"tidyunpack/internal/appinfo"
 	"tidyunpack/internal/archive"
 	"tidyunpack/internal/i18n"
 )
@@ -17,8 +18,8 @@ import (
 // On Windows 11 it appears under "Show more options" (classic menu).
 
 const (
-	menuKey   = "TidyUnpack"
-	menuTitle = "Tidy Unpack"
+	menuKey   = appinfo.Key
+	menuTitle = appinfo.Name
 )
 
 // MenuItem is one entry of the cascading menu.

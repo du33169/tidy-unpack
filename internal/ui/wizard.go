@@ -128,7 +128,7 @@ func (w *wizard) layout(gtx C, th *Theme) D {
 					return row(gtx,
 						layout.Rigid(func(gtx C) D { return icon(gtx, icUnarch, colAccent, 26) }),
 						hgap(10),
-						layout.Rigid(th.Title(T("Welcome to Tidy Unpack")).Layout),
+						layout.Rigid(th.Title(T("Welcome to {{.App}}", "App", appName)).Layout),
 					)
 				}),
 				vgap(6),

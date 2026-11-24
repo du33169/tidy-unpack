@@ -16,11 +16,12 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"tidyunpack/internal/appinfo"
 	"tidyunpack/internal/config"
 	"tidyunpack/internal/winx"
 )
 
-const appName = "Tidy Unpack"
+const appName = appinfo.Name
 
 // Version is the git tag stamped by `go build` (Go ≥ 1.24), without the
 // "v"; commits after a tag get a pseudo-version, builds without git info "dev".

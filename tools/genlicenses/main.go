@@ -14,11 +14,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"tidyunpack/internal/appinfo"
 )
 
 const (
 	outDir  = "internal/ui/licenses"
-	mainPkg = "./cmd/tidy-unpack"
+	mainPkg = "./cmd/" + appinfo.ID
 )
 
 // entry is one record of manifest.json (read by internal/ui/licensemodal.go).
@@ -69,7 +71,7 @@ func run() error {
 		return fmt.Errorf("go mod download: %w", err)
 	}
 
-	if err := copyFile("LICENSE", "tidy-unpack.txt"); err != nil {
+	if err := copyFile("LICENSE", appinfo.ID+".txt"); err != nil {
 		return err
 	}
 

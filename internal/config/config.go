@@ -10,10 +10,11 @@ import (
 	"path/filepath"
 	"slices"
 
+	"tidyunpack/internal/appinfo"
 	"tidyunpack/internal/i18n"
 )
 
-const FileName = "tidy-unpack.json"
+const FileName = appinfo.ID + ".json"
 
 // Version is the settings file format version. Bump it on every incompatible
 // layout change; files with another version are not migrated but replaced by

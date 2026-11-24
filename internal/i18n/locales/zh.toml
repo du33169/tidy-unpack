@@ -85,7 +85,7 @@
 "Delete the original archive afterwards (to the Recycle Bin)" = "完成后删除原始压缩文件（移到回收站）"
 
 # ---- wizard ------------------------------------------------------------------
-"Welcome to Tidy Unpack" = "欢迎使用 Tidy Unpack"
+"Welcome to {{.App}}" = "欢迎使用 {{.App}}"
 "Two quick steps and you are ready." = "完成两步设置即可开始。"
 "1  Locate 7-Zip" = "1  检测 7-Zip"
 "2  Context menu" = "2  右键菜单"
@@ -186,9 +186,9 @@
 "Open folder" = "打开文件夹"
 "7-Zip website" = "7-Zip 官网"
 "Not found" = "未找到"
-"Tidy Unpack requires a locally installed 7-Zip to work" = "Tidy Unpack 需要本机安装的 7-Zip 以正常运行"
+"{{.App}} requires a locally installed 7-Zip to work" = "{{.App}} 需要本机安装的 7-Zip 以正常运行"
 "Open-source components" = "开源组件"
-"Tidy Unpack is built with these libraries." = "Tidy Unpack 使用了以下开源库。"
+"{{.App}} is built with these libraries." = "{{.App}} 使用了以下开源库。"
 "Icons: Material Design icons by Google" = "图标：Google Material Design 图标"
 "Cancel" = "取消"
 "License" = "许可证"

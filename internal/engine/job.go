@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"tidyunpack/internal/appinfo"
 	"tidyunpack/internal/archive"
 	"tidyunpack/internal/config"
 	"tidyunpack/internal/fsutil"
@@ -104,7 +105,7 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 	}
 	name := archive.BaseName(set.First)
 
-	staging, err := os.MkdirTemp(dest, ".tidy-unpack-")
+	staging, err := os.MkdirTemp(dest, "."+appinfo.ID+"-")
 	if err != nil {
 		return res, fmt.Errorf("%s: %w", i18n.T("Cannot create a temporary folder in {{.Dir}}", "Dir", dest), err)
 	}

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"tidyunpack/internal/appinfo"
 	"tidyunpack/internal/i18n"
 )
 
@@ -23,7 +24,7 @@ var ErrPassword = errors.New("password required or wrong")
 
 // noPassword is passed when we have no password so 7z never blocks on a
 // console prompt; unencrypted archives simply ignore it.
-const noPassword = "tidy-unpack-no-password"
+const noPassword = appinfo.ID + "-no-password"
 
 var (
 	rePercent  = regexp.MustCompile(`^\s*(\d{1,3})%`)
