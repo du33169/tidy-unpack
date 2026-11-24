@@ -26,16 +26,19 @@ import (
 	"tidyunpack/internal/winx"
 )
 
-var version = "dev"
-
 func main() {
 	mode := flag.String("mode", "auto", "extraction mode: auto (follow the settings)|default|parent|here|ask")
 	cfgPath := flag.String("config", config.DefaultPath(), "path of the settings file")
 	openSettings := flag.Bool("settings", false, "open the window on the settings page")
 	install := flag.Bool("install-menu", false, "register the Explorer context menu and exit")
 	uninstall := flag.Bool("uninstall-menu", false, "remove the Explorer context menu and exit")
+	showVersion := flag.Bool("version", false, "print the version and exit (read by the installer script)")
 	flag.Parse()
-	ui.Version = version
+
+	if *showVersion {
+		fmt.Println(ui.Version)
+		return
+	}
 
 	cfg, cfgErr := config.Load(*cfgPath)
 	i18n.Set(cfg.UI.Language)

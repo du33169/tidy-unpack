@@ -18,6 +18,15 @@ project (`GOMODCACHE=%PIXI_PROJECT_ROOT%\.cache\go\pkg\mod`, `GOCACHE=...`) or t
 | `pixi run installer` | Per-user installer → `dist/tidy-unpack-<version>-setup.exe` (needs Inno Setup 7 `ISCC` on PATH; see `installer/tidy-unpack.iss`) |
 | `pixi run install-menu` / `uninstall-menu` | Add / remove the Explorer context menu for `bin/tidy-unpack.exe` |
 
+### Versioning
+
+The version is the git tag: tag a release `vX.Y.Z` (semver, with the `v`), then build.
+`go build` stamps it into the exe from git (Go ≥ 1.24) and the about page shows it as is:
+`0.2.0` on a tagged commit, a pseudo-version such as `0.2.1-0.20261124093000-cb5fc19abcde`
+after it, `+dirty` with uncommitted changes, `dev` without git info (e.g. `go run`).
+The installer script asks the built exe for it (`tidy-unpack.exe --version`); build it from a
+clean tagged commit, other versions are rejected by Inno Setup.
+
 ## Usage
 
 ```

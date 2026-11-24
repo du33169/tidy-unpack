@@ -3,7 +3,6 @@ package ui
 import (
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"strings"
 
 	"gioui.org/io/pointer"
@@ -35,33 +34,14 @@ type about struct {
 	exeDir, cfgDir, sevenZip    widget.Clickable
 	license, homepage, feedback widget.Clickable
 	checkUpdate                 widget.Clickable
-	build                       string // version · revision · Go · os/arch
+	build                       string // version · Go · os/arch
 }
 
 func newAbout(st *state, host *modalHost) *about {
 	a := &about{st: st, host: host}
 	a.list.Axis = layout.Vertical
+	// a pseudo-version already names the commit of an untagged build
 	parts := []string{Version}
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		// commit of the build, when built inside the git checkout
-		var rev string
-		dirty := false
-		for _, s := range bi.Settings {
-			switch s.Key {
-			case "vcs.revision":
-				rev = s.Value
-			case "vcs.modified":
-				dirty = s.Value == "true"
-			}
-		}
-		if rev != "" {
-			rev = rev[:min(len(rev), 7)]
-			if dirty {
-				rev += "-dirty"
-			}
-			parts = append(parts, rev)
-		}
-	}
 	for _, e := range licenseManifest() {
 		a.deps = append(a.deps, &aboutDep{licenseEntry: e})
 	}

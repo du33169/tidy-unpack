@@ -6,15 +6,19 @@
 ; Build:  pixi run installer      (or: ISCC /DAppVersion=x.y.z installer\tidy-unpack.iss)
 ; Output: dist\tidy-unpack-<version>-setup.exe
 ;
+; The version is asked from the packaged exe (`tidy-unpack.exe --version`), i.e.
+; the git tag `go build` stamped into it. Build from a clean tagged commit:
+; VersionInfoVersion only accepts X.Y.Z.
+;
 ; Languages: English plus every translation bundled with Inno Setup
 ; (EmitLanguagesSection, an ISPP built-in). The setup language follows the
 ; Windows UI language; the dialog lets the user pick another one.
 
-#ifndef AppVersion
-  #define AppVersion "0.0.0"
-#endif
 #define AppName      "Tidy Unpack"
 #define AppExe       "tidy-unpack.exe"
+#ifndef AppVersion
+  #define AppVersion ExecAndGetFirstLine(AddBackslash(SourcePath) + "..\bin\" + AppExe, "--version", "")
+#endif
 #define AppPublisher "du33169"
 #define AppURL       "https://github.com/du33169/tidy-unpack"
 #define ConfigFile   "tidy-unpack.json"

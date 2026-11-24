@@ -3,6 +3,8 @@ package ui
 
 import (
 	"image"
+	"runtime/debug"
+	"strings"
 	"sync/atomic"
 
 	"gioui.org/app"
@@ -20,8 +22,14 @@ import (
 
 const appName = "Tidy Unpack"
 
-// Version is set by main.
-var Version = "dev"
+// Version is the git tag stamped by `go build` (Go ≥ 1.24), without the
+// "v"; commits after a tag get a pseudo-version, builds without git info "dev".
+var Version = func() string {
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return strings.TrimPrefix(bi.Main.Version, "v")
+	}
+	return "dev"
+}()
 
 func (t *Theme) list(gtx C, l *widget.List, n int, el layout.ListElement) D {
 	ls := material.List(t.Theme, l)
