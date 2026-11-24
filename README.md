@@ -32,8 +32,8 @@ clean tagged commit, other versions are rejected by Inno Setup.
 - `.github/workflows/check.yml`: gofmt, vet and tests on every branch push and pull request.
 - `.github/workflows/release.yml`: on a pushed `vX.Y.Z` tag, runs the checks, then
   [GoReleaser](https://goreleaser.com) (`.goreleaser.yaml`) publishes a GitHub release with
-  `tidy-unpack-X.Y.Z-setup.exe` (Inno Setup, built by a post-build hook from the uncompressed exe),
-  `tidy-unpack_X.Y.Z_windows_amd64_portable.zip` (UPX-compressed exe) and checksums.
+  `tidy-unpack-X.Y.Z-windows-amd64-setup.exe` (Inno Setup, built by a post-build hook from the uncompressed exe),
+  `tidy-unpack-X.Y.Z-windows-amd64-portable.zip` (UPX-compressed exe) and checksums.
 - The changelog lists only commits with these prefixes: `breaking`, `feat`, `fix`, and as minor
   changes `minor` / `refactor` / `perf` / `ui` / `style`; anything else is left out.
 

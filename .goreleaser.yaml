@@ -20,8 +20,9 @@ builds:
     hooks:
       post:
         # Runs before the upx step, so the installer gets the uncompressed exe;
-        # its version is read from that exe (--version). Output: dist/*-setup.exe.
-        - cmd: ISCC /Qp "/DSourceExe={{ .Path }}" installer/tidy-unpack.iss
+        # its version is read from that exe (--version). /F overrides the
+        # script's output name to match the portable zip: dist/*-setup.exe.
+        - cmd: ISCC /Qp "/DSourceExe={{ .Path }}" "/F{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}-setup" installer/tidy-unpack.iss
           output: true
 
 # Compresses the binary in place after the build hooks: only the portable zip gets it.
@@ -32,7 +33,7 @@ upx:
 
 archives:
   - formats: [zip]
-    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}_portable"
+    name_template: "{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}-portable"
     files: [LICENSE, README.md]
 
 checksum:
