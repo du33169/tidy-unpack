@@ -1,0 +1,45 @@
+name: release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
+  release:
+    needs: check
+    runs-on: windows-latest # ISCC is Windows-only
+    permissions:
+      contents: write
+    env:
+      INNO_VERSION: 7.1.1
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # tags and history for the changelog
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install Inno Setup ${{ env.INNO_VERSION }}
+        # Chocolatey only has Inno Setup 6
+        run: |
+          $tag = "is-" + $env:INNO_VERSION.Replace('.', '_')
+          $exe = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest "https://github.com/jrsoftware/issrc/releases/download/$tag/innosetup-$env:INNO_VERSION-x64.exe" -OutFile $exe
+          Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/ALLUSERS' -Wait
+          $dir = (Get-ChildItem "$env:ProgramFiles\Inno Setup*\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).DirectoryName
+          if (-not $dir) { throw "ISCC.exe not found after install" }
+          $dir >> $env:GITHUB_PATH
+      - name: Install UPX
+        run: choco install upx -y --no-progress
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: '~> v2'
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

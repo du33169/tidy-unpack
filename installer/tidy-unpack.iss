@@ -4,6 +4,7 @@
 ; settings file (tidy-unpack.json) next to the exe stays writable.
 ;
 ; Build:  pixi run installer      (or: ISCC /DAppVersion=x.y.z installer\tidy-unpack.iss)
+;         releases: GoReleaser runs it as a post-build hook (.goreleaser.yaml)
 ; Output: dist\tidy-unpack-<version>-setup.exe
 ;
 ; The version is asked from the packaged exe (`tidy-unpack.exe --version`), i.e.
@@ -16,8 +17,12 @@
 
 #define AppName      "Tidy Unpack"
 #define AppExe       "tidy-unpack.exe"
+; the exe to package (GoReleaser passes /DSourceExe=<absolute path>)
+#ifndef SourceExe
+  #define SourceExe AddBackslash(SourcePath) + "..\bin\" + AppExe
+#endif
 #ifndef AppVersion
-  #define AppVersion ExecAndGetFirstLine(AddBackslash(SourcePath) + "..\bin\" + AppExe, "--version", "")
+  #define AppVersion ExecAndGetFirstLine(SourceExe, "--version", "")
 #endif
 #define AppPublisher "du33169"
 #define AppURL       "https://github.com/du33169/tidy-unpack"
@@ -80,8 +85,8 @@ Name: "startmenuicon"; Description: "{cm:CreateStartMenuIcon}"; GroupDescription
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; the uncompressed release build (not the UPX one in dist\)
-Source: "bin\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+; the uncompressed release build (never the UPX one)
+Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
 ; tidy-unpack.json is intentionally not shipped: upgrades keep the user's settings
 
 [Icons]

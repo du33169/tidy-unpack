@@ -1,0 +1,30 @@
+name: check
+
+on:
+  push:
+    branches: ['**'] # branches only: a tag push is checked by release.yml
+  pull_request:
+  workflow_call: # release.yml runs this before releasing
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # Windows-only code; the end-to-end tests use the runner's preinstalled 7-Zip
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Format
+        run: |
+          $files = gofmt -l cmd internal tools
+          if ($files) { "not gofmt-ed (run ``pixi run fmt``):"; $files; exit 1 }
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...

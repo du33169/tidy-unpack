@@ -1,0 +1,72 @@
+# GoReleaser config: run by .github/workflows/release.yml on a pushed vX.Y.Z tag.
+# The version is not injected: `go build` stamps the tag into the exe itself
+# (see README "Versioning"), so ldflags carry no -X.
+version: 2
+project_name: tidy-unpack
+
+before:
+  hooks:
+    - go run ./tools/genlicenses
+
+builds:
+  - id: tidy-unpack
+    main: ./cmd/tidy-unpack
+    binary: tidy-unpack
+    env: [CGO_ENABLED=0]
+    goos: [windows]
+    goarch: [amd64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -H windowsgui"]
+    hooks:
+      post:
+        # Runs before the upx step, so the installer gets the uncompressed exe;
+        # its version is read from that exe (--version). Output: dist/*-setup.exe.
+        - cmd: ISCC /Qp "/DSourceExe={{ .Path }}" installer/tidy-unpack.iss
+          output: true
+
+# Compresses the binary in place after the build hooks: only the portable zip gets it.
+upx:
+  - enabled: true
+    compress: best
+    lzma: true
+
+archives:
+  - formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}_portable"
+    files: [LICENSE, README.md]
+
+checksum:
+  extra_files:
+    - glob: dist/*-setup.exe
+
+release:
+  extra_files:
+    - glob: dist/*-setup.exe
+
+# Groups match the commit subject (conventional commits); a commit goes to the
+# first matching group, commits matching none are left out.
+changelog:
+  use: github
+  # Short SHA linked to the commit, author linked to their GitHub profile; an
+  # author GitHub can't map to an account shows by name only, never by email.
+  # The repo comes from GITHUB_REPOSITORY, set by GitHub Actions.
+  format: >-
+    [`{{ slice .SHA 0 7 }}`](https://github.com/{{ .Env.GITHUB_REPOSITORY }}/commit/{{ .SHA }})
+    {{ .Message }}
+    ({{ with .AuthorUsername }}[@{{ . }}](https://github.com/{{ . }}){{ else }}{{ .AuthorName }}{{ end }})
+  groups:
+    - title: Breaking changes
+      regexp: '^.*?breaking(\(.+\))?:.+$'
+      order: 0
+    - title: Major changes
+      regexp: '^.*?major(\(.+\))?:.+$'
+      order: 1
+    - title: Features
+      regexp: '^.*?feat(\(.+\))?:.+$'
+      order: 2
+    - title: Bug fixes
+      regexp: '^.*?fix(\(.+\))?:.+$'
+      order: 3
+    - title: Minor changes
+      regexp: '^.*?(minor|refactor|perf|ui|style)(\(.+\))?:.+$'
+      order: 4
