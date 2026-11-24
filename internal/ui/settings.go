@@ -330,6 +330,8 @@ func (s *settings) integrationCard(gtx C, th *Theme) D {
 			)
 		},
 		func(gtx C) D {
+			_, _, menu := s.st.status()
+			outdated := menu == winx.MenuOutdated
 			return col(gtx,
 				layout.Rigid(func(gtx C) D {
 					return row(gtx,
@@ -344,7 +346,18 @@ func (s *settings) integrationCard(gtx C, th *Theme) D {
 					)
 				}),
 				vgap(4),
-				layout.Rigid(th.Muted(T("For the current user (HKCU), no administrator rights needed")).Layout),
+				layout.Rigid(func(gtx C) D {
+					desc := th.Muted(T("Add {{.App}} actions to the right-click menu of archives", "App", appName))
+					if !outdated {
+						return desc.Layout(gtx)
+					}
+					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(desc.Layout),
+						layout.Rigid(th.Muted("  ·  ").Layout),
+						layout.Flexed(1, th.Text(13, colAccent,
+							T("Context menu currently points to an old location; turn it on to overwrite it automatically")).Layout),
+					)
+				}),
 				layout.Rigid(func(gtx C) D {
 					if s.menuErr == "" {
 						return D{}

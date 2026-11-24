@@ -131,7 +131,8 @@
 "If the result is a single archive (e.g. the .tar of a .tar.gz), extract it again with the auto extraction rule." = "解压结果是单个压缩文件时（如 .tar.gz 中的 .tar），按自动解压规则继续解压。"
 "Formats: {{.List}}" = "格式：{{.List}}"
 "Explorer context menu" = "资源管理器右键菜单"
-"For the current user (HKCU), no administrator rights needed" = "仅当前用户（HKCU），无需管理员权限"
+"Add {{.App}} actions to the right-click menu of archives" = "在压缩包的右键菜单中添加 {{.App}} 操作"
+"Context menu currently points to an old location; turn it on to overwrite it automatically" = "右键菜单当前指向旧位置，开启后将自动覆盖"
 "Could not save the settings:" = "保存配置失败："
 "Could not read the settings, using defaults:" = "读取配置失败，将使用默认设置："
 
