@@ -6,15 +6,20 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+
+	"tidyunpack/internal/engine"
 )
 
 // driver drives dialogs through Gio's input router (no real input).
@@ -42,15 +47,17 @@ func TestPasswordRetryDialog(t *testing.T) {
 	s := &driver{th: NewTheme()}
 	s.h = &modalHost{inv: func() {}}
 	type reply struct {
-		pw string
-		ok bool
+		pw   string
+		save bool
+		ok   bool
 	}
 	got := make(chan reply, 2)
 	go func() {
-		pw, ok := s.h.Password("enc", false)
-		got <- reply{pw, ok}
-		pw, ok = s.h.Password("enc", true) // the engine asks again: wrong password
-		got <- reply{pw, ok}
+		pw, save, ok := s.h.Password(engine.PasswordRequest{ArchiveName: "enc"})
+		got <- reply{pw, save, ok}
+		// the engine asks again: wrong password
+		pw, save, ok = s.h.Password(engine.PasswordRequest{ArchiveName: "enc", Retry: true})
+		got <- reply{pw, save, ok}
 	}()
 	wait := func() (reply, bool) {
 		for i := 0; i < 50; i++ {
@@ -72,12 +79,71 @@ func TestPasswordRetryDialog(t *testing.T) {
 	s.r.Queue(key.Event{Name: key.NameReturn, State: key.Press})
 	s.r.Queue(key.Event{Name: key.NameReturn, State: key.Release})
 	r, ok := wait()
-	if !ok || !r.ok || r.pw != "wrong" {
+	if !ok || !r.ok || r.pw != "wrong" || r.save {
 		t.Fatalf("first answer %+v (answered %v)", r, ok)
 	}
 	// the retry dialog must stay open until the user answers
 	if r, ok := wait(); ok {
 		t.Fatalf("retry dialog closed by itself: %+v", r)
+	}
+}
+
+// The drop-down list opens, fills in a password without confirming it, and
+// closes; Enter then confirms. Without choices there is no list.
+func TestPasswordChoices(t *testing.T) {
+	s := &driver{th: NewTheme()}
+	s.h = &modalHost{inv: func() {}}
+	m := newPasswordModal(engine.PasswordRequest{ArchiveName: "enc", Choices: []string{"first", "第二个", "third"}})
+	s.h.queue = append(s.h.queue, m)
+	click := func(p image.Point) {
+		pos := f32.Pt(float32(p.X), float32(p.Y))
+		s.r.Queue(
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos},
+		)
+		s.frame()
+		s.frame()
+	}
+	// a point on the text (the bounds of a label are taller than its text)
+	find := func(label string) (image.Point, bool) {
+		for _, n := range s.r.AppendSemantics(nil) {
+			if n.Desc.Label == label {
+				return n.Desc.Bounds.Min.Add(image.Pt(5, 5)), true
+			}
+		}
+		return image.Point{}, false
+	}
+	s.frame()
+	s.frame()
+	if _, ok := find("first"); ok {
+		t.Fatal("list is open at first")
+	}
+
+	m.in.toggle.Click()
+	s.frame()
+	s.frame()
+	p, ok := find("第二个")
+	if !ok {
+		t.Fatal("list does not open")
+	}
+	click(p)
+	if got := m.in.text(); got != "第二个" || m.in.open {
+		t.Fatalf("field %q, list open %v", got, m.in.open)
+	}
+	if s.h.top() == nil {
+		t.Fatal("picking confirmed the dialog")
+	}
+
+	s.r.Queue(key.EditEvent{Range: key.Range{Start: 3, End: 3}, Text: "!"}) // the field has the focus
+	s.frame()
+	s.r.Queue(key.Event{Name: key.NameReturn, State: key.Press})
+	s.frame()
+	s.frame()
+	if got := m.in.text(); got != "第二个!" {
+		t.Errorf("field %q", got)
+	}
+	if s.h.top() != nil {
+		t.Error("Enter does not confirm")
 	}
 }
 
@@ -89,11 +155,23 @@ func TestShotPasswordDialog(t *testing.T) {
 		t.Skip("set TIDY_SHOT to a directory")
 	}
 	th := NewTheme()
-	for _, retry := range []bool{false, true} {
+	var long []string
+	for i := range 30 {
+		long = append(long, fmt.Sprintf("password-%d %s", i, strings.Repeat("x", 4*i)))
+	}
+	for _, c := range []struct {
+		name    string
+		retry   bool
+		choices []string
+		open    bool
+	}{
+		{"plain", false, nil, false}, {"retry", true, nil, false},
+		{"closed", false, long, false}, {"few", true, []string{"abc", "密码123"}, true}, {"long", true, long, true},
+	} {
 		h := &modalHost{inv: func() {}}
-		m := &passwordModal{name: "enc", retry: retry}
-		m.answer.init()
-		m.ed.SingleLine, m.ed.Mask = true, '•'
+		m := newPasswordModal(engine.PasswordRequest{ArchiveName: "enc", Retry: c.retry, Choices: c.choices,
+			CanSave: c.name != "plain", Save: c.retry})
+		m.in.open = c.open
 		h.queue = append(h.queue, m)
 		sz := image.Pt(584, 421) // client area of the 600x460 task window
 		win, err := headless.NewWindow(sz.X, sz.Y)
@@ -113,7 +191,7 @@ func TestShotPasswordDialog(t *testing.T) {
 		if err := win.Screenshot(img); err != nil {
 			t.Fatal(err)
 		}
-		f, _ := os.Create(filepath.Join(dir, fmt.Sprintf("pw-retry-%v.png", retry)))
+		f, _ := os.Create(filepath.Join(dir, "pw-"+c.name+".png"))
 		png.Encode(f, img)
 		f.Close()
 		win.Release()

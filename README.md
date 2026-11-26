@@ -49,7 +49,7 @@ tidy-unpack --config PATH         use another settings file (default: tidy-unpac
 ## Layout
 - `internal/config` – settings, auto extraction rules, per-shape actions
 - `internal/archive` – clean base names, multi-volume sets, tar wrappers
-- `internal/sevenzip` – 7z detection (PATH → registry → C:\Program Files) and extraction
+- `internal/sevenzip` – 7z detection (PATH → registry → C:\Program Files), extraction and password search
 - `internal/engine` – staging → classify → keep/drop wrapper levels → place (conflicts) → recycle originals
 - `internal/winx` – context menu (HKCU), recycle bin, Explorer file drop
 - `internal/ui` – Gio UI: main window (home / settings / about), wizard, task window, dialogs

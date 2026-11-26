@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"tidyunpack/internal/appinfo"
@@ -43,11 +44,22 @@ type LayoutRequest struct {
 	DeleteOriginal bool
 }
 
+// PasswordRequest is shown to the user when an archive needs a password.
+type PasswordRequest struct {
+	ArchiveName string
+	Retry       bool     // the last password was wrong
+	Choices     []string // saved passwords to pick from
+	CanSave     bool     // offer "save to the password book" (the book is on)
+	Save        bool     // initial state of "save to the password book"
+}
+
 // Prompter asks the user. All methods are called from the worker goroutine
 // and block until answered. ok=false means cancel.
 type Prompter interface {
 	ChooseLayout(req LayoutRequest) (keep Keep, deleteOriginal bool, ok bool)
-	Password(archiveName string, retry bool) (password string, ok bool)
+	// Password asks for a password; save reports whether the user wants it
+	// added to the password book once it works.
+	Password(req PasswordRequest) (password string, save bool, ok bool)
 	Conflict(target string) (choice config.Conflict, applyToAll bool, ok bool)
 }
 
@@ -60,6 +72,9 @@ type Options struct {
 	Rule     config.Rule // usually Config.Rule.Global, overridden by --mode
 	DestDir  string      // where results go; "" = next to each archive
 	Prompter Prompter
+	// SavePassword (may be nil) is called on the worker goroutine with a
+	// password the user typed and asked to keep, once it has worked.
+	SavePassword func(password string)
 }
 
 // Result of one archive.
@@ -86,6 +101,7 @@ type Plan struct {
 	DeleteOriginal *bool
 	Continue       *bool // continuous extraction for this run (else Config.Behavior.ExtractNestedArchives)
 	Password       string
+	SavePassword   bool // add Password to the password book once extraction succeeds
 }
 
 // Run extracts one archive set using the configured rule.
@@ -115,8 +131,8 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 	extractDir := filepath.Join(staging, "x")
 	outDir := filepath.Join(staging, "o")
 
-	// 1. extract, asking for a password when needed
-	if err := r.extract(ctx, set.First, extractDir, plan.Password, name, report); err != nil {
+	// 1. extract, finding a password when needed
+	if err := r.extract(ctx, set.First, extractDir, plan.Password, plan.SavePassword, name, report); err != nil {
 		return res, err
 	}
 
@@ -218,26 +234,112 @@ func nextArchive(outputs []string, dest string, auto bool) string {
 	return p
 }
 
-// extract runs 7z on archivePath into a fresh outDir, asking for a password
-// (naming the archive displayName) until it works or the user cancels.
-func (r *Runner) extract(ctx context.Context, archivePath, outDir, password, displayName string, report Reporter) error {
+// extract runs 7z on archivePath into a fresh outDir. Without a password the
+// archive is listed first, so that an encrypted one is not extracted in vain.
+// When a password is needed the password book is tried first, if that is quick
+// (sevenzip.Listing.Testable), then the user is asked (naming the archive
+// displayName) until it works or the user cancels. A password the user asked
+// to save (savePassword for the given one) is saved once extraction succeeds.
+func (r *Runner) extract(ctx context.Context, archivePath, outDir, password string, savePassword bool, displayName string, report Reporter) error {
 	stage := i18n.T("Extracting")
-	for attempt := 0; ; attempt++ {
+	exe := r.opt.Config.Integration.SevenZipPath
+	book := r.opt.Config.PasswordBook
+
+	var listing sevenzip.Listing
+	probed := false
+	probe := func() {
+		if probed {
+			return
+		}
+		probed = true
+		// on errors nothing is known: extraction reports what is wrong
+		if l, err := sevenzip.Probe(ctx, exe, archivePath); err == nil {
+			listing = l
+		}
+	}
+
+	var choices []string // offered to the user
+	if book.Enabled && book.ShowInPrompt {
+		choices = book.Passwords
+	}
+	bookTried, asked := false, false
+	save := savePassword && book.Enabled // the last answer to "save to the password book"
+	toSave := ""                         // the password being tried, when the user asked to save it
+	if save {
+		toSave = password
+	}
+	findPassword := func() (string, error) {
+		toSave = ""
+		if !bookTried && book.Enabled && len(book.Passwords) > 0 {
+			bookTried = true
+			probe()
+			if listing.Testable() {
+				report(i18n.T("Trying the password book"), -1)
+				if pw, err := FindPassword(ctx, exe, archivePath, listing, book); err == nil {
+					return pw, nil
+				}
+				choices = nil // all of them were tried: picking one is no use
+			}
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		report(i18n.T("Waiting for the password"), -1)
+		pw, sv, ok := r.opt.Prompter.Password(PasswordRequest{
+			ArchiveName: displayName, Retry: asked, Choices: choices, CanSave: book.Enabled, Save: save})
+		if !ok {
+			return "", ErrCanceled
+		}
+		asked, save = true, sv && book.Enabled
+		if save {
+			toSave = pw
+		}
+		return pw, nil
+	}
+
+	needed := false
+	if password == "" {
+		probe()
+		needed = listing.NeedsPassword()
+	}
+	for {
+		if needed {
+			pw, err := findPassword()
+			if err != nil {
+				return err
+			}
+			password = pw
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		os.RemoveAll(outDir)
 		if err := os.Mkdir(outDir, 0o755); err != nil {
 			return err
 		}
 		report(stage, 0)
-		err := sevenzip.Extract(ctx, r.opt.Config.Integration.SevenZipPath, archivePath, outDir, password,
+		err := sevenzip.Extract(ctx, exe, archivePath, outDir, password,
 			func(p int) { report(stage, p) })
+		if err == nil && toSave != "" {
+			r.savePassword(toSave)
+		}
 		if !errors.Is(err, sevenzip.ErrPassword) {
 			return err
 		}
-		pw, ok := r.opt.Prompter.Password(displayName, attempt > 0)
-		if !ok {
-			return ErrCanceled
-		}
-		password = pw
+		needed = true
+	}
+}
+
+// savePassword adds a password that worked to the password book: to this
+// batch's copy for the following archives, and through Options.SavePassword
+// to the settings.
+func (r *Runner) savePassword(pw string) {
+	b := &r.opt.Config.PasswordBook
+	if !slices.Contains(b.Passwords, pw) {
+		b.Passwords = append(b.Passwords, pw)
+	}
+	if r.opt.SavePassword != nil {
+		r.opt.SavePassword(pw)
 	}
 }
 

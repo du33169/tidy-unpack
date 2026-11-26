@@ -51,7 +51,7 @@ func TestInspectMatchesExtraction(t *testing.T) {
 				t.Fatal(err)
 			}
 			set := archive.Resolve([]string{arc})[0]
-			got, err := Inspect(context.Background(), det.Path, set, "")
+			got, _, err := Inspect(context.Background(), det.Path, set, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +87,7 @@ func TestRunPlanAppliesPreviewChoice(t *testing.T) {
 	out := filepath.Join(tmp, "out")
 	os.Mkdir(out, 0o755)
 	set := archive.Resolve([]string{arc})[0]
-	an, err := Inspect(context.Background(), det.Path, set, "")
+	an, _, err := Inspect(context.Background(), det.Path, set, "")
 	if err != nil {
 		t.Fatal(err)
 	}

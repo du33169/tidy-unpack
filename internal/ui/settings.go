@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 
 	"gioui.org/layout"
@@ -31,6 +33,12 @@ type settings struct {
 	menuErr        string
 	list           widget.List
 	pathSynced     string
+
+	book            widget.Bool // password book
+	passwords       widget.Editor
+	concurrency     widget.Editor
+	concurrencyEdit bool // the concurrency field has the focus
+	showInPrompt    widget.Bool
 }
 
 var ruleChoices = []struct {
@@ -112,6 +120,9 @@ func newSettings(st *state) *settings {
 	s := &settings{st: st}
 	s.list.Axis = layout.Vertical
 	s.path.SingleLine = true
+	s.concurrency.SingleLine = true
+	s.concurrency.Filter = "0123456789"
+	s.concurrency.MaxLen = 2
 	s.load()
 	return s
 }
@@ -132,6 +143,67 @@ func (s *settings) load() {
 	s.conflict.Value = string(c.Behavior.OnConflict)
 	s.del.Value = c.Behavior.DeleteArchiveAfterExtract
 	s.nested.Value = c.Behavior.ExtractNestedArchives
+	s.book.Value = c.PasswordBook.Enabled
+	s.passwords.SetText(strings.Join(c.PasswordBook.Passwords, "\n"))
+	s.concurrency.SetText(strconv.Itoa(c.PasswordBook.MaxConcurrency))
+	s.showInPrompt.Value = c.PasswordBook.ShowInPrompt
+}
+
+// splitPasswords returns the non-empty lines of the password list, as typed
+// (spaces may be part of a password).
+func splitPasswords(text string) []string {
+	lines := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
+	return slices.DeleteFunc(lines, func(l string) bool { return l == "" })
+}
+
+// updateBook handles the password book card and reports whether the settings
+// were changed.
+func (s *settings) updateBook(gtx C) (changed bool) {
+	b := &s.st.cfg.PasswordBook
+	// the list may have been changed elsewhere (a password saved when asked)
+	if !slices.Equal(splitPasswords(s.passwords.Text()), b.Passwords) {
+		s.passwords.SetText(strings.Join(b.Passwords, "\n"))
+	}
+	if s.book.Update(gtx) {
+		b.Enabled = s.book.Value
+		changed = true
+	}
+	gtx = s.bookContext(gtx)
+	for {
+		ev, ok := s.passwords.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, ok := ev.(widget.ChangeEvent); ok {
+			b.Passwords = splitPasswords(s.passwords.Text())
+			changed = true
+		}
+	}
+	for {
+		ev, ok := s.concurrency.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, ok := ev.(widget.ChangeEvent); ok {
+			// out of range or empty: keep the last valid value
+			n, err := strconv.Atoi(s.concurrency.Text())
+			if err == nil && n >= 1 && n <= config.MaxPasswordConcurrency && n != b.MaxConcurrency {
+				b.MaxConcurrency = n
+				changed = true
+			}
+		}
+	}
+	// when the field is left, show the value in effect
+	focused := gtx.Focused(&s.concurrency)
+	if v := strconv.Itoa(b.MaxConcurrency); s.concurrencyEdit && !focused && s.concurrency.Text() != v {
+		s.concurrency.SetText(v)
+	}
+	s.concurrencyEdit = focused
+	if s.showInPrompt.Update(gtx) {
+		b.ShowInPrompt = s.showInPrompt.Value
+		changed = true
+	}
+	return changed
 }
 
 func (s *settings) setSevenZip(p string) {
@@ -203,6 +275,9 @@ func (s *settings) update(gtx C) {
 		c.Behavior.ExtractNestedArchives = s.nested.Value
 		changed = true
 	}
+	if s.updateBook(gtx) {
+		changed = true
+	}
 	if s.menu.Update(gtx) {
 		s.menuErr = ""
 		s.st.setMenu(s.menu.Value, func(err error) {
@@ -246,6 +321,7 @@ func (s *settings) Layout(gtx C, th *Theme) D {
 		func(gtx C) D { return s.integrationCard(gtx, th) },
 		func(gtx C) D { return s.extractionCard(gtx, th, custom) },
 		func(gtx C) D { return s.behaviorCard(gtx, th) },
+		func(gtx C) D { return s.passwordBookCard(gtx, th) },
 		func(gtx C) D {
 			s.st.mu.Lock()
 			saveErr := s.st.saveErr
@@ -447,6 +523,79 @@ func (s *settings) behaviorCard(gtx C, th *Theme) D {
 				}),
 				hgap(12),
 				layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.nested) }),
+			)
+		},
+	)
+}
+
+// bookContext disables everything but the switch while the book is off.
+func (s *settings) bookContext(gtx C) C {
+	if !s.book.Value {
+		return gtx.Disabled()
+	}
+	return gtx
+}
+
+// passwordBookCard: the passwords tried on encrypted archives before asking.
+func (s *settings) passwordBookCard(gtx C, th *Theme) D {
+	return cardSections(gtx, th, T("Password book"),
+		func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx C) D {
+					return col(gtx,
+						layout.Rigid(th.Subheading(T("Use the password book")).Layout),
+						vgap(4),
+						layout.Rigid(th.Muted(T("Try the saved passwords on encrypted archives before asking. Archives whose password cannot be checked quickly are skipped.")).Layout),
+					)
+				}),
+				hgap(12),
+				layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.book) }),
+			)
+		},
+		func(gtx C) D {
+			return col(gtx,
+				layout.Rigid(th.Subheading(T("Passwords")).Layout),
+				vgap(4),
+				layout.Rigid(th.Muted(T("One per line. Saved as plain text in the settings file.")).Layout),
+				vgap(10),
+				layout.Rigid(func(gtx C) D {
+					gtx = s.bookContext(gtx)
+					// a few lines tall, scrolls when the list is longer
+					gtx.Constraints.Min.Y = gtx.Dp(104)
+					gtx.Constraints.Max.Y = gtx.Dp(208)
+					return th.Field(gtx, &s.passwords, "")
+				}),
+			)
+		},
+		func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx C) D {
+					return col(gtx,
+						layout.Rigid(th.Subheading(T("Maximum simultaneous attempts")).Layout),
+						vgap(4),
+						layout.Rigid(th.Muted(T("Each attempt runs its own 7-Zip process (1–{{.Max}}).",
+							"Max", config.MaxPasswordConcurrency)).Layout),
+					)
+				}),
+				hgap(12),
+				layout.Rigid(func(gtx C) D {
+					gtx = s.bookContext(gtx)
+					gtx.Constraints.Max.X = gtx.Dp(64)
+					return th.Field(gtx, &s.concurrency, "")
+				}),
+			)
+		},
+		func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx C) D {
+					return col(gtx,
+						layout.Rigid(th.Subheading(T("Choose from the list when asked for a password")).Layout),
+						vgap(4),
+						layout.Rigid(th.Muted(T("Adds a drop-down list of the saved passwords to the password dialog.")).Layout),
+					)
+				}),
+				hgap(12),
+				layout.Rigid(func(gtx C) D { return th.Switch(s.bookContext(gtx), &s.showInPrompt) }),
 			)
 		},
 	)

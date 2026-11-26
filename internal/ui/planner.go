@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"image/color"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -78,11 +79,22 @@ type planItem struct {
 	set  archive.Set
 	name string // archive base name = name of the archive-name folder
 
-	cancel   context.CancelFunc
-	loading  bool
-	err      string
-	locked   bool // encrypted listing: needs a password
-	password string
+	cancel  context.CancelFunc // stops the listing or the password check
+	loading bool
+	err     string
+	locked  bool // encrypted listing: needs a password
+	listing sevenzip.Listing
+
+	// password is the archive's password: found in the password book, typed
+	// and checked, or typed for a format that cannot be checked quickly
+	// (unverified). "" = none yet.
+	password   string
+	typed      bool   // password was typed by the user
+	unverified bool   // password could not be checked before extraction
+	checking   bool   // a password check is running
+	tryingBook bool   // ... with the passwords of the password book
+	checkErr   bool   // the typed password could not be checked (not a wrong password): taken unverified
+	pwErr      string // the typed password is wrong, or could not be checked
 
 	an      *engine.Analysis
 	mode    planMode
@@ -97,7 +109,23 @@ type planItem struct {
 	resBadges map[*engine.Node]badgeKind
 
 	sel, remove, unlock widget.Clickable
-	pw                  widget.Editor
+	in                  passwordInput // password field under the name
+}
+
+// encrypted reports whether extracting the item takes a password.
+func (it *planItem) encrypted() bool {
+	return it.locked || it.an != nil && it.an.Encrypted
+}
+
+// needsPassword reports whether the item is encrypted and has no usable
+// password yet; extraction waits for it.
+func (it *planItem) needsPassword() bool {
+	return it.checking || it.loading && it.typed || it.encrypted() && (it.locked || it.password == "")
+}
+
+// showField reports whether the password field is shown under the name.
+func (it *planItem) showField() bool {
+	return !it.loading && it.encrypted() && (it.locked || it.password == "" || it.unverified)
 }
 
 func (it *planItem) keep() engine.Keep {
@@ -190,46 +218,82 @@ func (p *planner) Add(paths []string) {
 		}
 		seen[strings.ToLower(s.First)] = true
 		it := &planItem{set: s, name: archive.BaseName(s.First), src: newTreeView(), res: newTreeView()}
-		it.pw.SingleLine, it.pw.Submit, it.pw.Mask = true, true, '•'
+		it.in.init()
 		p.items = append(p.items, it)
 		p.inspect(it)
 	}
 }
 
-func (p *planner) inspect(it *planItem) {
+// restart cancels the item's running listing or password check and returns
+// the context of the next one.
+func (it *planItem) restart() context.Context {
 	if it.cancel != nil {
 		it.cancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	it.cancel, it.loading, it.err, it.locked = cancel, true, "", false
-	exe, set, pw := p.st.cfg.Integration.SevenZipPath, it.set, it.password
+	it.cancel, it.checking, it.tryingBook = cancel, false, false
+	return ctx
+}
+
+// inspect lists the archive (with it.password, if any). Without a password,
+// encrypted names are looked for in the password book.
+func (p *planner) inspect(it *planItem) {
+	ctx := it.restart()
+	it.loading, it.err, it.locked = true, "", false
+	cfg, set, pw := p.st.cfg.Clone(), it.set, it.password
+	exe := cfg.Integration.SevenZipPath
 	go func() {
-		select {
-		case p.busySlot <- struct{}{}:
-		case <-ctx.Done():
-			return
+		inspect := func(pw string) (engine.Analysis, sevenzip.Listing, error) {
+			select {
+			case p.busySlot <- struct{}{}:
+				defer func() { <-p.busySlot }()
+			case <-ctx.Done():
+				return engine.Analysis{}, sevenzip.Listing{}, ctx.Err()
+			}
+			return engine.Inspect(ctx, exe, set, pw)
 		}
-		an, err := engine.Inspect(ctx, exe, set, pw)
-		<-p.busySlot
+		an, listing, err := inspect(pw)
+		if errors.Is(err, sevenzip.ErrPassword) && pw == "" { // encrypted names
+			if found, ferr := engine.FindPassword(ctx, exe, set.First, listing, cfg.PasswordBook); ferr == nil {
+				pw = found
+				an, _, err = inspect(pw)
+			}
+		}
 		if ctx.Err() != nil {
 			return
 		}
-		p.st.post(func() { p.inspected(it, an, err) })
+		p.st.post(func() {
+			if ctx.Err() != nil { // removed, extracted or re-read meanwhile
+				return
+			}
+			if err == nil && pw != it.password { // from the password book
+				it.password, it.typed = pw, false
+			}
+			p.inspected(it, an, listing, err)
+		})
 	}()
 }
 
-func (p *planner) inspected(it *planItem, an engine.Analysis, err error) {
+func (p *planner) inspected(it *planItem, an engine.Analysis, listing sevenzip.Listing, err error) {
 	it.loading = false
 	switch {
 	case errors.Is(err, sevenzip.ErrPassword):
 		it.locked = true
 		if it.password != "" {
-			it.err = T("Wrong password, please try again.")
+			it.pwErr = T("Wrong password, please try again.")
 		}
+		it.password, it.typed = "", false
 		return
 	case err != nil:
 		it.err = err.Error()
 		return
+	}
+	it.listing, it.pwErr = listing, ""
+	// readable names but encrypted content: look for the password in the
+	// book while the preview is shown
+	book := p.st.cfg.PasswordBook
+	if an.Encrypted && it.password == "" && book.Enabled && len(book.Passwords) > 0 && listing.Testable() {
+		p.check(it, book.Passwords, false)
 	}
 	it.an = &an
 	it.srcRoot = &engine.Node{Name: it.name, Dir: true, Children: an.Root.Children}
@@ -249,6 +313,62 @@ func (p *planner) inspected(it *planItem, an engine.Analysis, err error) {
 	k := engine.KeepFor(act, len(an.Chain))
 	it.setKeep(k)
 	it.mode = matchMode(k, &an, planMode(act))
+}
+
+// check tests passwords on an archive whose names could be read (it.listing
+// is Testable) and keeps the one that works: from the password book, or the
+// one the user typed (typed), whose failure is then reported.
+func (p *planner) check(it *planItem, passwords []string, typed bool) {
+	ctx := it.restart()
+	it.checking, it.tryingBook, it.pwErr = true, !typed, ""
+	if typed && it.checkErr { // checked again: drop the password taken unchecked
+		it.password, it.typed, it.unverified, it.checkErr = "", false, false, false
+	}
+	exe, set, listing := p.st.cfg.Integration.SevenZipPath, it.set, it.listing
+	n := p.st.cfg.PasswordBook.MaxConcurrency
+	go func() {
+		found, err := sevenzip.FindPassword(ctx, exe, set.First, listing, passwords, n)
+		if ctx.Err() != nil {
+			return
+		}
+		p.st.post(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			it.checking, it.tryingBook = false, false
+			switch {
+			case err == nil:
+				it.password, it.typed, it.unverified = found, typed, false
+			case !typed:
+			case errors.Is(err, sevenzip.ErrPassword):
+				it.pwErr = T("Wrong password, please try again.")
+			default:
+				// a damaged archive or 7z failing: extraction checks the
+				// password and reports what is wrong
+				it.password, it.typed, it.unverified, it.checkErr = passwords[0], true, true, true
+			}
+		})
+	}()
+}
+
+// submitPassword handles the password typed under the name of an encrypted
+// archive: it is checked by listing the encrypted names, or by testing an
+// entry. Formats that cannot be tested quickly take it unchecked, as typed.
+func (p *planner) submitPassword(it *planItem, submit bool) {
+	pw := it.in.text()
+	switch {
+	case it.locked:
+		if submit && pw != "" {
+			it.password, it.typed, it.pwErr = pw, true, ""
+			p.inspect(it)
+		}
+	case !it.listing.Testable():
+		it.password, it.typed, it.unverified = pw, pw != "", true
+	case submit && pw != "":
+		p.check(it, []string{pw}, true)
+	case it.checkErr: // edited after it was taken unchecked: Enter checks it again
+		it.password, it.typed, it.unverified, it.checkErr = "", false, false, false
+	}
 }
 
 func (p *planner) removeAt(i int) {
@@ -342,23 +462,30 @@ func (p *planner) update(gtx C) {
 	if p.resetDest.Clicked(gtx) {
 		p.dest = ""
 	}
-	it := p.selected()
-	if it != nil && it.locked {
-		submit := it.unlock.Clicked(gtx)
-		for {
-			ev, ok := it.pw.Update(gtx)
-			if !ok {
-				break
-			}
-			if _, ok := ev.(widget.SubmitEvent); ok {
-				submit = true
-			}
+	book := p.st.cfg.PasswordBook
+	for _, it := range p.items {
+		if !it.showField() {
+			continue
 		}
-		if submit && it.pw.Text() != "" {
-			it.password = it.pw.Text()
-			p.inspect(it)
+		// the book is offered where it was not tried: formats that cannot be
+		// checked quickly
+		var choices []string
+		if book.Enabled && book.ShowInPrompt && !it.locked && !it.listing.Testable() {
+			choices = book.Passwords
+		}
+		it.in.setChoices(choices)
+		submit, changed := it.in.update(gtx)
+		if it.unlock.Clicked(gtx) {
+			submit = true
+		}
+		if changed {
+			it.pwErr = ""
+		}
+		if (submit || changed) && !it.checking {
+			p.submitPassword(it, submit)
 		}
 	}
+	it := p.selected()
 	if it != nil && it.an != nil {
 		p.mode.Value = string(it.mode)
 		if p.mode.Update(gtx) {
@@ -391,7 +518,7 @@ func (p *planner) update(gtx C) {
 			}
 		}
 	}
-	if p.extract.Clicked(gtx) && len(p.items) > 0 && p.onExtract != nil {
+	if p.extract.Clicked(gtx) && p.canExtract() && p.onExtract != nil {
 		items := p.items
 		opt := batchOptions{DeleteOriginal: p.del.Value, Continue: p.st.cfg.Behavior.ExtractNestedArchives}
 		if p.anyContinues() { // the checkbox is shown: it decides
@@ -400,6 +527,33 @@ func (p *planner) update(gtx C) {
 		p.items, p.cur = nil, 0
 		p.onExtract(items, p.dest, opt)
 	}
+}
+
+// canExtract reports whether the batch can start: there are archives and
+// every encrypted one has a (checked, where possible) password.
+func (p *planner) canExtract() bool {
+	return len(p.items) > 0 && !slices.ContainsFunc(p.items, (*planItem).needsPassword)
+}
+
+// extractHint explains why the extract button is disabled, or is "".
+func (p *planner) extractHint() string {
+	missing, checking := 0, 0
+	for _, it := range p.items {
+		if it.needsPassword() {
+			missing++
+			if it.checking || it.loading {
+				checking++
+			}
+		}
+	}
+	switch {
+	case missing == 0:
+		return ""
+	case missing == checking:
+		return T("Checking the password…")
+	}
+	return N("Enter the password of {{.Count}} encrypted archive first",
+		"Enter the passwords of {{.Count}} encrypted archives first", missing-checking)
 }
 
 // result builds (and caches) the tree of what the destination will contain.
@@ -473,25 +627,124 @@ func (p *planner) fileList(gtx C, th *Theme) D {
 			}),
 			vgap(6),
 			layout.Rigid(func(gtx C) D {
-				gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(unit.Dp(32*3.5)))
+				// rows with a password line are taller
+				fields := 0
+				for _, it := range p.items {
+					if it.showField() {
+						fields++
+					}
+				}
+				h := min(32*3.5+pwLineHeight*float32(min(fields, 3)), 32*3.5+pwLineHeight*2.5)
+				gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(unit.Dp(h)))
 				return th.list(gtx, &p.files, len(p.items), func(gtx C, i int) D { return p.fileRow(gtx, th, i) })
 			}),
 		)
 	})
 }
 
-func (p *planner) itemStatus(it *planItem) (string, bool) {
+// pwLineHeight is about the height of the password lines under a file name
+// (dp): the field and a message.
+const pwLineHeight = 58
+
+func (p *planner) itemStatus(it *planItem) (string, color.NRGBA) {
 	switch {
 	case it.loading:
-		return T("Reading…"), false
-	case it.locked:
-		return T("Encrypted"), true
+		return T("Reading…"), colFaint
+	case it.locked: // shown by the lock icon
+		return "", colFaint
 	case it.err != "":
-		return T("Cannot preview"), true
+		return T("Cannot preview"), colWarn
 	case it.an != nil:
-		return T(it.an.Shape.String()), false
+		return T(it.an.Shape.String()), colFaint
 	}
-	return "", false
+	return "", colFaint
+}
+
+// lockState tells whether an item is encrypted, and if so whether its
+// password is known and checked (found in the password book, or typed and
+// checked), or being looked for.
+func (it *planItem) lockState() (encrypted, unlocked, busy bool) {
+	if !it.encrypted() && !(it.loading && it.typed) {
+		return false, false, false
+	}
+	busy = it.checking || it.loading
+	return true, !busy && !it.locked && it.password != "" && !it.unverified, busy
+}
+
+// passwordMessage is the state of the password shown under the field.
+func (it *planItem) passwordMessage() (string, color.NRGBA) {
+	switch {
+	case it.tryingBook: // the lock icon spins
+		return "", colFaint
+	case it.checking:
+		return T("Checking the password…"), colFaint
+	case it.pwErr != "":
+		return it.pwErr, colDanger
+	case it.locked:
+		return T("Enter the password to see the content"), colFaint
+	case it.checkErr:
+		return T("The password could not be checked; it is checked when extracting"), colWarn
+	case !it.listing.Testable():
+		return T("Checked when extracting"), colFaint
+	}
+	return "", colFaint
+}
+
+// passwordLine is the second line of the row of an encrypted archive: the
+// password field with its "Unlock" button (or Enter), "save to the password
+// book", and the state of the password under the field.
+func (p *planner) passwordLine(gtx C, th *Theme, it *planItem) D {
+	msg, msgC := it.passwordMessage()
+	untestable := !it.locked && !it.listing.Testable() // taken as typed: nothing to unlock
+	return layout.Inset{Top: 6, Left: 28}.Layout(gtx, func(gtx C) D {
+		return col(gtx,
+			layout.Rigid(func(gtx C) D {
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx C) D {
+						gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(240))
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+						if it.checking {
+							gtx = gtx.Disabled()
+						}
+						return it.in.layoutField(gtx, th, T("Password"))
+					}),
+					layout.Rigid(func(gtx C) D {
+						if untestable {
+							return D{}
+						}
+						if it.checking || it.in.text() == "" {
+							gtx = gtx.Disabled()
+						}
+						return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D {
+							return th.Button(gtx, &it.unlock, btnSecondary, T("Unlock"))
+						})
+					}),
+					layout.Rigid(func(gtx C) D {
+						if !p.st.cfg.PasswordBook.Enabled || it.tryingBook {
+							return D{}
+						}
+						return layout.Inset{Left: 12}.Layout(gtx, func(gtx C) D {
+							return it.in.layoutSave(gtx, th, T("Save to the password book"))
+						})
+					}),
+				)
+			}),
+			layout.Rigid(func(gtx C) D {
+				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(240))
+				return it.in.layoutList(gtx, th, gtx.Dp(120))
+			}),
+			layout.Rigid(func(gtx C) D {
+				if msg == "" {
+					return D{}
+				}
+				return layout.Inset{Top: 3, Left: 2}.Layout(gtx, func(gtx C) D {
+					l := th.Text(12, msgC, msg)
+					l.MaxLines = 2
+					return l.Layout(gtx)
+				})
+			}),
+		)
+	})
 }
 
 func (p *planner) fileRow(gtx C, th *Theme, i int) D {
@@ -506,38 +759,62 @@ func (p *planner) fileRow(gtx C, th *Theme, i int) D {
 			bg = colSubtle
 		}
 		return surface(gtx, bg, bg, 6, layout.Inset{Top: 4, Bottom: 4, Left: 8, Right: 2}, func(gtx C) D {
-			status, warn := p.itemStatus(it)
-			return row(gtx,
-				layout.Rigid(func(gtx C) D { return icon(gtx, icArchive, colFaint, 18) }),
-				hgap(10),
-				layout.Rigid(func(gtx C) D {
-					l := th.Body(filepath.Base(it.set.First))
-					l.MaxLines = 1
-					if selected {
-						l.Font.Weight = font.Medium
-					}
-					return l.Layout(gtx)
-				}),
-				hgap(10),
-				layout.Flexed(1, func(gtx C) D {
-					c := colFaint
-					if warn {
-						c = colWarn
-					}
-					l := th.Text(12, c, status)
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				}),
-				layout.Rigid(func(gtx C) D {
-					if it.an == nil {
-						return D{}
-					}
-					return layout.Inset{Right: 6}.Layout(gtx, th.Small(T(modeLabel(it.mode, it.an))).Layout)
-				}),
-				layout.Rigid(func(gtx C) D { return th.IconButton(gtx, &it.remove, icClose, 16) }),
+			if !it.showField() {
+				return p.nameLine(gtx, th, it, selected)
+			}
+			return col(gtx,
+				layout.Rigid(func(gtx C) D { return p.nameLine(gtx, th, it, selected) }),
+				layout.Rigid(func(gtx C) D { return p.passwordLine(gtx, th, it) }),
 			)
 		})
 	})
+}
+
+// nameLine is the first line of a file row: name, lock icon, status, mode.
+func (p *planner) nameLine(gtx C, th *Theme, it *planItem, selected bool) D {
+	status, statusC := p.itemStatus(it)
+	return row(gtx,
+		layout.Rigid(func(gtx C) D { return icon(gtx, icArchive, colFaint, 18) }),
+		hgap(10),
+		layout.Rigid(func(gtx C) D {
+			l := th.Body(filepath.Base(it.set.First))
+			l.MaxLines = 1
+			if selected {
+				l.Font.Weight = font.Medium
+			}
+			return l.Layout(gtx)
+		}),
+		layout.Rigid(func(gtx C) D {
+			encrypted, unlocked, busy := it.lockState()
+			if !encrypted {
+				return D{}
+			}
+			return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D {
+				if busy { // looking for or checking the password
+					return spinner(gtx, th, 15, colWarn)
+				}
+				ic, c := icLock, colWarn
+				if unlocked {
+					ic, c = icLockOpen, colSuccess
+				}
+				return icon(gtx, ic, c, 15)
+			})
+		}),
+		hgap(10),
+		layout.Flexed(1, func(gtx C) D {
+			l := th.Text(12, statusC, status)
+			l.MaxLines = 1
+			l.Truncator = "…"
+			return l.Layout(gtx)
+		}),
+		layout.Rigid(func(gtx C) D {
+			if it.an == nil {
+				return D{}
+			}
+			return layout.Inset{Right: 6}.Layout(gtx, th.Small(T(modeLabel(it.mode, it.an))).Layout)
+		}),
+		layout.Rigid(func(gtx C) D { return th.IconButton(gtx, &it.remove, icClose, 16) }),
+	)
 }
 
 func (p *planner) detail(gtx C, th *Theme) D {
@@ -577,7 +854,8 @@ func (p *planner) detail(gtx C, th *Theme) D {
 				case it.loading:
 					return layout.Center.Layout(gtx, th.Muted(T("Reading the archive…")).Layout)
 				case it.locked:
-					return p.unlockForm(gtx, th, it)
+					return layout.Center.Layout(gtx,
+						th.Muted(T("The file names are encrypted too. Enter the password above to see the content.")).Layout)
 				case it.err != "":
 					return layout.Center.Layout(gtx, func(gtx C) D {
 						return col(gtx,
@@ -590,31 +868,6 @@ func (p *planner) detail(gtx C, th *Theme) D {
 					return D{}
 				}
 				return p.trees(gtx, th, it)
-			}),
-		)
-	})
-}
-
-func (p *planner) unlockForm(gtx C, th *Theme, it *planItem) D {
-	return layout.Center.Layout(gtx, func(gtx C) D {
-		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(380))
-		return col(gtx,
-			layout.Rigid(th.Body(T("The archive is encrypted. Enter the password to preview it.")).Layout),
-			vgap(4),
-			layout.Rigid(func(gtx C) D {
-				msg, c := T("Or extract directly; the password is asked then."), colFaint
-				if it.err != "" {
-					msg, c = it.err, colDanger
-				}
-				return th.Text(12, c, msg).Layout(gtx)
-			}),
-			vgap(10),
-			layout.Rigid(func(gtx C) D {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx C) D { return th.Field(gtx, &it.pw, T("Password")) }),
-					hgap(8),
-					layout.Rigid(func(gtx C) D { return th.Button(gtx, &it.unlock, btnSecondary, T("Unlock")) }),
-				)
 			}),
 		)
 	})
@@ -747,7 +1000,7 @@ func (p *planner) footer(gtx C, th *Theme) D {
 				}),
 				layout.Flexed(1, layout.Spacer{}.Layout),
 				layout.Rigid(func(gtx C) D {
-					if len(p.items) == 0 || !p.st.sevenZipOK() {
+					if !p.canExtract() || !p.st.sevenZipOK() {
 						gtx = gtx.Disabled()
 					}
 					label := T("Extract")
@@ -757,6 +1010,17 @@ func (p *planner) footer(gtx C, th *Theme) D {
 					return th.Button(gtx, &p.extract, btnPrimary, label)
 				}),
 			)
+		}),
+		layout.Rigid(func(gtx C) D {
+			// why the button is disabled, right under it
+			hint := p.extractHint()
+			if hint == "" {
+				return D{}
+			}
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return layout.Inset{Top: 4}.Layout(gtx, func(gtx C) D {
+				return layout.E.Layout(gtx, th.Text(12, colWarn, hint).Layout)
+			})
 		}),
 	)
 }
@@ -771,7 +1035,9 @@ func jobsFor(items []*planItem, opt batchOptions) ([]archive.Set, []engine.Plan)
 		}
 		del, cont := opt.DeleteOriginal, opt.Continue
 		sets[i] = it.set
-		plans[i] = engine.Plan{DeleteOriginal: &del, Continue: &cont, Password: it.password}
+		// the engine saves only while the password book is on
+		plans[i] = engine.Plan{DeleteOriginal: &del, Continue: &cont, Password: it.password,
+			SavePassword: it.typed && it.in.save.Value}
 		if it.an != nil {
 			k := it.keep()
 			plans[i].Keep, plans[i].ChainLen = &k, len(it.an.Chain)

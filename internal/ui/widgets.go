@@ -32,6 +32,10 @@ var (
 	icFile     = mustIcon(icons.EditorInsertDriveFile)
 	icChevR    = mustIcon(icons.NavigationChevronRight)
 	icChevD    = mustIcon(icons.HardwareKeyboardArrowDown)
+	icBook     = mustIcon(icons.ActionBook)
+	icKey      = mustIcon(icons.CommunicationVPNKey)
+	icLock     = mustIcon(icons.ActionLock)
+	icLockOpen = mustIcon(icons.ActionLockOpen)
 	icCheck    = mustIcon(icons.NavigationCheck)
 	icUnarch   = mustIcon(icons.ContentUnarchive)
 	icOK       = mustIcon(icons.ActionCheckCircle)
@@ -421,6 +425,9 @@ func (t *Theme) Field(gtx C, ed *widget.Editor, hint string) D {
 		e := material.Editor(t.Theme, ed, hint)
 		e.TextSize = 13.5
 		e.HintColor = colFaint
+		if !gtx.Enabled() {
+			e.Color = colFaint
+		}
 		e.SelectionColor = colAccentSoft
 		return e.Layout(gtx)
 	})

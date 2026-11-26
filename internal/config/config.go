@@ -201,11 +201,12 @@ func DefaultAction(s Shape) Action { return s.info().def }
 
 // Config is persisted as JSON, grouped in nested sections.
 type Config struct {
-	Version     int                 `json:"version"` // always Version, see Load
-	UI          UISettings          `json:"ui"`
-	Integration IntegrationSettings `json:"integration"`
-	Behavior    BehaviorSettings    `json:"behavior"`
-	Rule        RuleSettings        `json:"rule"`
+	Version      int                  `json:"version"` // always Version, see Load
+	UI           UISettings           `json:"ui"`
+	Integration  IntegrationSettings  `json:"integration"`
+	Behavior     BehaviorSettings     `json:"behavior"`
+	Rule         RuleSettings         `json:"rule"`
+	PasswordBook PasswordBookSettings `json:"passwordBook"`
 
 	path string
 }
@@ -245,6 +246,18 @@ type PerTypeActions struct {
 	MultipleItems Action `json:"multipleItems"`
 }
 
+// PasswordBookSettings are the saved passwords (plain text) tried on an
+// encrypted archive before asking the user.
+type PasswordBookSettings struct {
+	Enabled        bool     `json:"enabled"`
+	Passwords      []string `json:"passwords"`
+	MaxConcurrency int      `json:"maxConcurrency"` // passwords tried at the same time, 1..MaxPasswordConcurrency
+	ShowInPrompt   bool     `json:"showInPrompt"`   // offer the passwords when asking for one
+}
+
+// MaxPasswordConcurrency is the upper limit of PasswordBookSettings.MaxConcurrency.
+const MaxPasswordConcurrency = 64
+
 // Default returns the built-in defaults. 7-Zip path is intentionally empty so
 // the first-run wizard kicks in.
 func Default() *Config {
@@ -262,6 +275,12 @@ func Default() *Config {
 				NestedFolders: DefaultAction(ShapeNested),
 				MultipleItems: DefaultAction(ShapeMultiple),
 			},
+		},
+		PasswordBook: PasswordBookSettings{
+			Enabled:        true,
+			Passwords:      []string{},
+			MaxConcurrency: 4,
+			ShowInPrompt:   true,
 		},
 	}
 }
@@ -327,6 +346,7 @@ func (c *Config) Save() error {
 // Clone returns a copy (sharing the file path).
 func (c *Config) Clone() *Config {
 	n := *c
+	n.PasswordBook.Passwords = slices.Clone(c.PasswordBook.Passwords)
 	return &n
 }
 
@@ -351,6 +371,24 @@ func (c *Config) normalize() {
 		a := c.ShapeAction(s)
 		*a = oneOf(*a, DefaultAction(s), ActionsFor(s))
 	}
+	b := &c.PasswordBook
+	if b.MaxConcurrency < 1 {
+		b.MaxConcurrency = d.PasswordBook.MaxConcurrency
+	}
+	b.MaxConcurrency = min(b.MaxConcurrency, MaxPasswordConcurrency)
+	b.Passwords = cleanPasswords(b.Passwords)
+}
+
+// cleanPasswords drops empty and repeated passwords, keeping the order. The
+// result is never nil (it is saved as [], not null).
+func cleanPasswords(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, p := range in {
+		if p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // Resolve returns the action for a shape under the given rule.

@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -40,6 +42,12 @@ func TestSaveLoadNestedLayout(t *testing.T) {
       "nestedFolders": "top-only",
       "multipleItems": "parent"
     }
+  },
+  "passwordBook": {
+    "enabled": true,
+    "passwords": [],
+    "maxConcurrency": 4,
+    "showInPrompt": true
   }
 }`
 	if got := strings.TrimSpace(string(b)); got != want {
@@ -51,8 +59,53 @@ func TestSaveLoadNestedLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.path = p
-	if *l != *c {
+	if !reflect.DeepEqual(l, c) {
 		t.Fatalf("round trip mismatch:\n got %+v\nwant %+v", *l, *c)
+	}
+}
+
+// A settings file from before the password book gets its defaults.
+func TestPasswordBookDefaults(t *testing.T) {
+	p := filepath.Join(t.TempDir(), FileName)
+	if err := os.WriteFile(p, []byte(`{"version": 1, "ui": {"language": "zh"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.UI.Language != "zh" || !reflect.DeepEqual(c.PasswordBook, Default().PasswordBook) {
+		t.Fatalf("got %+v", c)
+	}
+}
+
+func TestPasswordBookNormalize(t *testing.T) {
+	for in, want := range map[int]int{-1: 4, 0: 4, 1: 1, 6: 6, 1000: MaxPasswordConcurrency} {
+		c := Default()
+		c.PasswordBook.MaxConcurrency = in
+		c.PasswordBook.Passwords = []string{"b", "", "a", "b", " a"}
+		c.normalize()
+		if got := c.PasswordBook.MaxConcurrency; got != want {
+			t.Errorf("concurrency %d: got %d, want %d", in, got, want)
+		}
+		if got := c.PasswordBook.Passwords; !slices.Equal(got, []string{"b", "a", " a"}) {
+			t.Errorf("passwords: %q", got)
+		}
+	}
+	c := Default()
+	c.PasswordBook.Passwords = nil // "passwords": null
+	if c.normalize(); c.PasswordBook.Passwords == nil {
+		t.Error("nil passwords are kept")
+	}
+}
+
+func TestCloneOwnsPasswords(t *testing.T) {
+	c := Default()
+	c.PasswordBook.Passwords = []string{"a"}
+	n := c.Clone()
+	c.PasswordBook.Passwords[0] = "changed"
+	if n.PasswordBook.Passwords[0] != "a" {
+		t.Error("the clone shares the password list")
 	}
 }
 
@@ -73,7 +126,7 @@ func TestLoadRejectsOtherVersion(t *testing.T) {
 			}
 			d := Default()
 			d.path = p
-			if *c != *d {
+			if !reflect.DeepEqual(c, d) {
 				t.Fatalf("expected defaults, got %+v", *c)
 			}
 		})

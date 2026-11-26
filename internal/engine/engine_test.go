@@ -95,7 +95,7 @@ func listTree(t *testing.T, root string) []string {
 type noPrompt struct{}
 
 func (noPrompt) ChooseLayout(LayoutRequest) (Keep, bool, bool) { return Keep{}, false, false }
-func (noPrompt) Password(string, bool) (string, bool)          { return "", false }
+func (noPrompt) Password(PasswordRequest) (string, bool, bool) { return "", false, false }
 func (noPrompt) Conflict(string) (config.Conflict, bool, bool) { return "", false, false }
 
 // End-to-end with a real 7-Zip (skipped when not installed).
@@ -197,12 +197,12 @@ type pwPrompt struct {
 	asked *int
 }
 
-func (p pwPrompt) Password(string, bool) (string, bool) {
+func (p pwPrompt) Password(PasswordRequest) (string, bool, bool) {
 	*p.asked++
 	if *p.asked == 1 {
-		return "wrong", true
+		return "wrong", false, true
 	}
-	return "secret", true
+	return "secret", false, true
 }
 
 func TestPasswordRetry(t *testing.T) {

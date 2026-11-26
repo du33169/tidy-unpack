@@ -19,6 +19,9 @@ type Entry struct {
 	Dir       bool
 	Size      int64
 	Encrypted bool
+	Method    string // e.g. "LZMA2:20 7zAES:19"
+	Block     string // solid block (7z format), "" = none
+	Solid     bool   // decoding it needs the entries before it (RAR)
 }
 
 // List lists the archive without extracting it ("7z l -slt").
@@ -65,7 +68,13 @@ func parseListing(r io.Reader) []Entry {
 			return
 		}
 		if p := cur["Path"]; p != "" {
-			e := Entry{Path: p, Encrypted: cur["Encrypted"] == "+"}
+			e := Entry{
+				Path:      p,
+				Encrypted: cur["Encrypted"] == "+",
+				Method:    cur["Method"],
+				Block:     cur["Block"],
+				Solid:     cur["Solid"] == "+",
+			}
 			attr, _, _ := strings.Cut(cur["Attributes"], " ")
 			e.Dir = cur["Folder"] == "+" || strings.Contains(attr, "D")
 			e.Size, _ = strconv.ParseInt(cur["Size"], 10, 64)

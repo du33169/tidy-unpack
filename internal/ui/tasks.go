@@ -87,7 +87,8 @@ func (t *tasks) AddPlanned(sets []archive.Set, plans []engine.Plan, rule config.
 		return
 	}
 	// One runner per batch: "apply to all" conflict answers stay in the batch.
-	r := engine.NewRunner(engine.Options{Config: t.st.cfg.Clone(), Rule: rule, DestDir: dest, Prompter: t.host})
+	r := engine.NewRunner(engine.Options{Config: t.st.cfg.Clone(), Rule: rule, DestDir: dest, Prompter: t.host,
+		SavePassword: func(pw string) { t.st.post(func() { t.st.addPassword(pw) }) }})
 	t.mu.Lock()
 	for i, s := range sets {
 		d := dest

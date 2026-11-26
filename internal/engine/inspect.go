@@ -2,21 +2,43 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
 	"tidyunpack/internal/archive"
+	"tidyunpack/internal/config"
 	"tidyunpack/internal/sevenzip"
 )
 
 // Inspect analyzes an archive from its listing ("7z l"), without extracting
-// anything, so the result can be previewed.
-func Inspect(ctx context.Context, exe string, set archive.Set, password string) (Analysis, error) {
+// anything, so the result can be previewed. The listing is returned for
+// FindPassword; when the names are encrypted (sevenzip.ErrPassword without a
+// password) it has HeadersEncrypted set.
+func Inspect(ctx context.Context, exe string, set archive.Set, password string) (Analysis, sevenzip.Listing, error) {
 	entries, err := sevenzip.List(ctx, exe, set.First, password)
 	if err != nil {
-		return Analysis{}, err
+		var l sevenzip.Listing
+		if errors.Is(err, sevenzip.ErrPassword) && password == "" {
+			l.HeadersEncrypted = true
+		}
+		return Analysis{}, l, err
 	}
-	return FromEntries(entries)
+	l := sevenzip.Listing{Entries: entries}
+	an, err := FromEntries(entries)
+	an.Encrypted = l.NeedsPassword()
+	return an, l, err
+}
+
+// FindPassword looks for the password of an encrypted archive in the password
+// book; sevenzip.ErrPassword means it is off, no password in it works, or they
+// cannot be tested quickly (l.Testable). Other errors mean the passwords could
+// not be tested (see sevenzip.FindPassword).
+func FindPassword(ctx context.Context, exe, archivePath string, l sevenzip.Listing, book config.PasswordBookSettings) (string, error) {
+	if !book.Enabled {
+		return "", sevenzip.ErrPassword
+	}
+	return sevenzip.FindPassword(ctx, exe, archivePath, l, book.Passwords, book.MaxConcurrency)
 }
 
 // FromEntries builds an Analysis from archive entries.

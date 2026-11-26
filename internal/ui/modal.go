@@ -9,7 +9,6 @@ import (
 
 	"gioui.org/app"
 	"gioui.org/font"
-	"gioui.org/io/key"
 	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -181,44 +180,48 @@ func dialogFrame(gtx C, th *Theme, width unit.Dp, title, subtitle string, body l
 type passwordModal struct {
 	name    string
 	retry   bool
-	ed      widget.Editor
+	in      passwordInput
 	ok, no  widget.Clickable
 	focused bool
+	canSave bool // the "save" checkbox is shown
 	answer[passwordReply]
 }
 
 type passwordReply struct {
-	pw string
-	ok bool
+	pw   string
+	save bool
+	ok   bool
 }
 
-func (h *modalHost) Password(name string, retry bool) (string, bool) {
-	m := &passwordModal{name: name, retry: retry}
+func newPasswordModal(req engine.PasswordRequest) *passwordModal {
+	m := &passwordModal{name: req.ArchiveName, retry: req.Retry, canSave: req.CanSave}
+	m.in.init()
+	m.in.setChoices(req.Choices)
+	m.in.save.Value = req.Save && req.CanSave
 	m.answer.init()
-	m.ed.SingleLine = true
-	m.ed.Submit = true
-	m.ed.Mask = '•'
+	return m
+}
+
+func (h *modalHost) Password(req engine.PasswordRequest) (string, bool, bool) {
+	m := newPasswordModal(req)
 	h.push(m)
 	r := m.wait()
-	return r.pw, r.ok
+	return r.pw, r.save, r.ok
 }
 
-func (m *passwordModal) cancel()        { m.send(passwordReply{}) }
-func (m *passwordModal) finish(ok bool) { m.send(passwordReply{m.ed.Text(), ok}) }
+func (m *passwordModal) cancel() { m.send(passwordReply{}) }
+func (m *passwordModal) finish(ok bool) {
+	m.send(passwordReply{m.in.text(), m.in.save.Value, ok})
+}
 
 func (m *passwordModal) layout(gtx C, th *Theme) D {
 	if !m.focused {
-		gtx.Execute(key.FocusCmd{Tag: &m.ed})
+		m.in.focus(gtx)
 		m.focused = true
 	}
-	for {
-		ev, ok := m.ed.Update(gtx)
-		if !ok {
-			break
-		}
-		if _, ok := ev.(widget.SubmitEvent); ok {
-			m.finish(true)
-		}
+	// a picked password is filled in; Enter or OK confirms
+	if submit, _ := m.in.update(gtx); submit {
+		m.finish(true)
 	}
 	if m.ok.Clicked(gtx) {
 		m.finish(true)
@@ -231,7 +234,20 @@ func (m *passwordModal) layout(gtx C, th *Theme) D {
 		T("This archive is encrypted. Enter the password."),
 		func(gtx C) D {
 			return col(gtx,
-				layout.Rigid(func(gtx C) D { return th.Field(gtx, &m.ed, T("Password")) }),
+				layout.Rigid(func(gtx C) D { return m.in.layoutField(gtx, th, T("Password")) }),
+				layout.Rigid(func(gtx C) D {
+					// leave room for the checkbox and the button row below
+					maxH := max(gtx.Dp(34), min(gtx.Dp(144), gtx.Constraints.Max.Y-gtx.Dp(84)))
+					return m.in.layoutList(gtx, th, maxH)
+				}),
+				layout.Rigid(func(gtx C) D {
+					if !m.canSave {
+						return D{}
+					}
+					return layout.Inset{Top: 10}.Layout(gtx, func(gtx C) D {
+						return m.in.layoutSave(gtx, th, T("Save the password to the password book after a successful extraction"))
+					})
+				}),
 				vgap(16),
 				layout.Rigid(func(gtx C) D {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X

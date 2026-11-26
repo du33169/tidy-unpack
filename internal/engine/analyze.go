@@ -28,6 +28,8 @@ type Analysis struct {
 	// for A/B/{x,y} it is [A, B]. Empty for single file / multiple items.
 	Chain []string
 	Root  *Node // tree of the extracted root (children = top level entries)
+	// Encrypted: extracting takes a password (set by Inspect only).
+	Encrypted bool
 }
 
 const maxNodes = 4000

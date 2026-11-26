@@ -3,6 +3,7 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -132,6 +133,16 @@ func (s *state) save() {
 		s.saveErr = T("Could not save the settings:") + " " + err.Error()
 	}
 	s.mu.Unlock()
+}
+
+// addPassword adds pw to the password book, if new, and saves the settings.
+func (s *state) addPassword(pw string) {
+	b := &s.cfg.PasswordBook
+	if pw == "" || slices.Contains(b.Passwords, pw) {
+		return
+	}
+	b.Passwords = append(b.Passwords, pw)
+	s.save()
 }
 
 // setMenu installs / removes the context menu in the background; done (may
