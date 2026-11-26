@@ -246,14 +246,35 @@ type PerTypeActions struct {
 	MultipleItems Action `json:"multipleItems"`
 }
 
-// PasswordBookSettings are the saved passwords (plain text) tried on an
-// encrypted archive before asking the user.
+// PasswordBookSettings are the saved passwords (plain text), tried on an
+// encrypted archive before asking the user, or offered when asking.
 type PasswordBookSettings struct {
-	Enabled        bool     `json:"enabled"`
-	Passwords      []string `json:"passwords"`
-	MaxConcurrency int      `json:"maxConcurrency"` // passwords tried at the same time, 1..MaxPasswordConcurrency
-	ShowInPrompt   bool     `json:"showInPrompt"`   // offer the passwords when asking for one
+	Passwords      []string     `json:"passwords"`
+	Mode           PasswordMode `json:"mode"`
+	MaxConcurrency int          `json:"maxConcurrency"` // passwords tried at the same time (auto), 1..MaxPasswordConcurrency
 }
+
+// PasswordMode is how the password book is used.
+type PasswordMode string
+
+const (
+	PasswordOff PasswordMode = "disabled"
+	// PasswordAuto tries the passwords before asking, where a password can be
+	// checked quickly; elsewhere they are offered in a drop-down list.
+	PasswordAuto PasswordMode = "auto"
+	// PasswordManual only offers the passwords in a drop-down list.
+	PasswordManual PasswordMode = "manual"
+)
+
+// PasswordModes lists every valid PasswordMode.
+var PasswordModes = []PasswordMode{PasswordOff, PasswordAuto, PasswordManual}
+
+// AutoTry reports whether the passwords are tried before asking.
+func (b PasswordBookSettings) AutoTry() bool { return b.Mode == PasswordAuto }
+
+// InUse reports whether the password book is used at all; then the passwords
+// it has not tried are offered when asking, and adding one is offered.
+func (b PasswordBookSettings) InUse() bool { return b.Mode == PasswordAuto || b.Mode == PasswordManual }
 
 // MaxPasswordConcurrency is the upper limit of PasswordBookSettings.MaxConcurrency.
 const MaxPasswordConcurrency = 64
@@ -277,10 +298,9 @@ func Default() *Config {
 			},
 		},
 		PasswordBook: PasswordBookSettings{
-			Enabled:        true,
 			Passwords:      []string{},
+			Mode:           PasswordAuto,
 			MaxConcurrency: 4,
-			ShowInPrompt:   true,
 		},
 	}
 }
@@ -372,6 +392,7 @@ func (c *Config) normalize() {
 		*a = oneOf(*a, DefaultAction(s), ActionsFor(s))
 	}
 	b := &c.PasswordBook
+	b.Mode = oneOf(b.Mode, d.PasswordBook.Mode, PasswordModes)
 	if b.MaxConcurrency < 1 {
 		b.MaxConcurrency = d.PasswordBook.MaxConcurrency
 	}

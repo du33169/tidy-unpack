@@ -88,7 +88,7 @@ func TestFindPassword(t *testing.T) {
 				t.Fatalf("probe: %+v, %v", listing, err)
 			}
 			for _, n := range []int{1, 4, 64} {
-				book := config.PasswordBookSettings{Enabled: true, MaxConcurrency: n}
+				book := config.PasswordBookSettings{Mode: config.PasswordAuto, MaxConcurrency: n}
 				book.Passwords = append(append([]string{}, wrong...), password)
 				if got, err := FindPassword(ctx, exe, arc, listing, book); err != nil || got != password {
 					t.Errorf("concurrency %d: got %q, %v", n, got, err)
@@ -118,7 +118,7 @@ func TestFindPasswordOtherError(t *testing.T) {
 	if err := os.Remove(arc); err != nil {
 		t.Fatal(err)
 	}
-	book := config.PasswordBookSettings{Enabled: true, Passwords: []string{"secret", "other"}, MaxConcurrency: 2}
+	book := config.PasswordBookSettings{Mode: config.PasswordAuto, Passwords: []string{"secret", "other"}, MaxConcurrency: 2}
 	if _, err := FindPassword(context.Background(), exe, arc, listing, book); err == nil || errors.Is(err, sevenzip.ErrPassword) {
 		t.Errorf("got %v", err)
 	}
@@ -133,7 +133,7 @@ func TestFindPasswordCanceled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	book := config.PasswordBookSettings{Enabled: true, Passwords: []string{"secret"}, MaxConcurrency: 4}
+	book := config.PasswordBookSettings{Mode: config.PasswordAuto, Passwords: []string{"secret"}, MaxConcurrency: 4}
 	if _, err := FindPassword(ctx, exe, arc, listing, book); !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v", err)
 	}
@@ -164,7 +164,7 @@ func TestFindPasswordMethods(t *testing.T) {
 			t.Errorf("%s: not testable: %+v, %v", name, listing, err)
 			continue
 		}
-		book := config.PasswordBookSettings{Enabled: true, Passwords: []string{"wrong", "bad", "secret"}, MaxConcurrency: 4}
+		book := config.PasswordBookSettings{Mode: config.PasswordAuto, Passwords: []string{"wrong", "bad", "secret"}, MaxConcurrency: 4}
 		if got, err := FindPassword(ctx, exe, arc, listing, book); err != nil || got != "secret" {
 			t.Errorf("%s: got %q, %v", name, got, err)
 		}
@@ -239,13 +239,17 @@ func TestStageWhileAsking(t *testing.T) {
 	}
 }
 
-// The prompt offers the book only while both settings are on, and only when
-// it was not tried already (formats without a quick check).
+// The prompt offers the passwords of the book unless it is disabled. When
+// they were all tried (auto mode, a quick check possible) it says so.
 func TestPromptChoices(t *testing.T) {
 	exe := detect7z(t)
-	for _, c := range []struct{ book, show, testable bool }{
-		{true, true, false}, {true, false, false}, {false, true, false}, {false, false, false},
-		{true, true, true}, // all tried and failed
+	for _, c := range []struct {
+		mode     config.PasswordMode
+		testable bool
+	}{
+		{config.PasswordAuto, false}, {config.PasswordAuto, true}, // tried and failed
+		{config.PasswordManual, false}, {config.PasswordManual, true},
+		{config.PasswordOff, false}, {config.PasswordOff, true},
 	} {
 		out := t.TempDir()
 		arc := writeRAR5(t, out, "enc.rar", "secret", "a.txt", []byte("hello"), false)
@@ -254,20 +258,27 @@ func TestPromptChoices(t *testing.T) {
 		}
 		cfg := config.Default()
 		cfg.Integration.SevenZipPath = exe
-		cfg.PasswordBook.Enabled, cfg.PasswordBook.ShowInPrompt = c.book, c.show
+		cfg.PasswordBook.Mode = c.mode
 		cfg.PasswordBook.Passwords = []string{"a", "b"}
-		var asked []bool
-		var choices []string
-		r := NewRunner(Options{Config: cfg, Rule: config.RuleDefault, Prompter: countPrompt{retries: &asked, choices: &choices}})
-		if _, err := r.Run(context.Background(), archive.Resolve([]string{arc})[0], nil); err != nil {
+		var reqs []PasswordRequest
+		var stages []string
+		r := NewRunner(Options{Config: cfg, Rule: config.RuleDefault, Prompter: savePrompt{answers: []string{"secret"}, reqs: &reqs}})
+		_, err := r.Run(context.Background(), archive.Resolve([]string{arc})[0], func(stage string, _ int) {
+			stages = append(stages, stage)
+		})
+		if err != nil {
 			t.Fatal(err)
 		}
+		tried := c.mode == config.PasswordAuto && c.testable
 		var want []string
-		if c.book && c.show && !c.testable {
+		if c.mode != config.PasswordOff {
 			want = cfg.PasswordBook.Passwords
 		}
-		if len(asked) != 1 || !slices.Equal(choices, want) {
-			t.Errorf("%+v: asked %v, choices %q", c, asked, choices)
+		if len(reqs) != 1 || !slices.Equal(reqs[0].Choices, want) || reqs[0].BookTried != tried {
+			t.Errorf("%+v: requests %+v", c, reqs)
+		}
+		if got := slices.Contains(stages, i18n.T("Trying the password book")); got != tried {
+			t.Errorf("%+v: book tried %v", c, got)
 		}
 	}
 }
@@ -287,15 +298,22 @@ func (p savePrompt) Password(req PasswordRequest) (string, bool, bool) {
 }
 
 // A typed password is saved only when asked to, only once it has worked and
-// only while the book is on; the choice is kept for the retry.
+// only while the book is in use (not disabled); the choice is kept for the
+// retry.
 func TestSavePassword(t *testing.T) {
 	exe := detect7z(t)
-	for _, c := range []struct{ book, save bool }{{true, false}, {true, true}, {false, true}} {
+	for _, c := range []struct {
+		mode config.PasswordMode
+		save bool
+	}{
+		{config.PasswordAuto, false}, {config.PasswordAuto, true}, {config.PasswordManual, true}, {config.PasswordOff, true},
+	} {
 		out := t.TempDir()
 		arc := encrypt(t, exe, out, "enc.7z", "secret")
 		cfg := config.Default()
 		cfg.Integration.SevenZipPath = exe
-		cfg.PasswordBook.Enabled = c.book
+		cfg.PasswordBook.Mode = c.mode
+		inUse := c.mode != config.PasswordOff
 		var reqs []PasswordRequest
 		var saved []string
 		r := NewRunner(Options{Config: cfg, Rule: config.RuleDefault,
@@ -304,9 +322,9 @@ func TestSavePassword(t *testing.T) {
 		if _, err := r.Run(context.Background(), archive.Resolve([]string{arc})[0], nil); err != nil {
 			t.Fatal(err)
 		}
-		want := c.book && c.save
+		want := inUse && c.save
 		if len(reqs) != 2 || reqs[0].Save || reqs[1].Save != want || !reqs[1].Retry ||
-			reqs[0].CanSave != c.book || reqs[1].CanSave != c.book {
+			reqs[0].CanSave != inUse || reqs[1].CanSave != inUse {
 			t.Errorf("%+v: requests %+v", c, reqs)
 		}
 		var wantSaved []string
@@ -518,7 +536,10 @@ func TestRunPasswordBook(t *testing.T) {
 				arc := encrypt(t, exe, out, f.file, "secret", f.args...)
 				cfg := config.Default()
 				cfg.Integration.SevenZipPath = exe
-				cfg.PasswordBook.Enabled = c.on
+				cfg.PasswordBook.Mode = config.PasswordManual
+				if c.on {
+					cfg.PasswordBook.Mode = config.PasswordAuto
+				}
 				cfg.PasswordBook.Passwords = c.book
 				var asked []bool
 				r := NewRunner(Options{Config: cfg, Rule: config.RuleDefault, Prompter: countPrompt{retries: &asked}})

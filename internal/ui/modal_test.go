@@ -165,12 +165,12 @@ func TestShotPasswordDialog(t *testing.T) {
 		choices []string
 		open    bool
 	}{
-		{"plain", false, nil, false}, {"retry", true, nil, false},
+		{"plain", false, nil, false}, {"retry", true, nil, false}, {"tried", false, []string{"abc", "密码123"}, true},
 		{"closed", false, long, false}, {"few", true, []string{"abc", "密码123"}, true}, {"long", true, long, true},
 	} {
 		h := &modalHost{inv: func() {}}
 		m := newPasswordModal(engine.PasswordRequest{ArchiveName: "enc", Retry: c.retry, Choices: c.choices,
-			CanSave: c.name != "plain", Save: c.retry})
+			BookTried: c.name == "tried", CanSave: c.name != "plain", Save: c.retry})
 		m.in.open = c.open
 		h.queue = append(h.queue, m)
 		sz := image.Pt(584, 421) // client area of the 600x460 task window

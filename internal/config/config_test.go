@@ -44,10 +44,9 @@ func TestSaveLoadNestedLayout(t *testing.T) {
     }
   },
   "passwordBook": {
-    "enabled": true,
     "passwords": [],
-    "maxConcurrency": 4,
-    "showInPrompt": true
+    "mode": "auto",
+    "maxConcurrency": 4
   }
 }`
 	if got := strings.TrimSpace(string(b)); got != want {
@@ -96,6 +95,13 @@ func TestPasswordBookNormalize(t *testing.T) {
 	c.PasswordBook.Passwords = nil // "passwords": null
 	if c.normalize(); c.PasswordBook.Passwords == nil {
 		t.Error("nil passwords are kept")
+	}
+	for in, want := range map[PasswordMode]PasswordMode{"": PasswordAuto, "on": PasswordAuto,
+		PasswordOff: PasswordOff, PasswordManual: PasswordManual} {
+		c.PasswordBook.Mode = in
+		if c.normalize(); c.PasswordBook.Mode != want {
+			t.Errorf("mode %q: got %q", in, c.PasswordBook.Mode)
+		}
 	}
 }
 

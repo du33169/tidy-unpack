@@ -16,7 +16,6 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
-	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -91,41 +90,39 @@ func TestPasswordBookCard(t *testing.T) {
 		}
 	}
 
-	// the last two switches of the page: the book, and showing it in the prompt
-	var sw []image.Point
-	for _, n := range r.AppendSemantics(nil) {
-		if n.Desc.Class == semantic.Switch {
-			sw = append(sw, n.Desc.Bounds.Min.Add(n.Desc.Bounds.Max).Div(2))
+	// the segments of the mode, found by their labels
+	click := func(label string) {
+		t.Helper()
+		for _, n := range r.AppendSemantics(nil) {
+			if n.Desc.Label == label {
+				p := n.Desc.Bounds.Min.Add(image.Pt(5, 5)) // on the text: its bounds are not tight
+				pos := f32.Pt(float32(p.X), float32(p.Y))
+				r.Queue(
+					pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos},
+					pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos},
+				)
+				frame(nil)
+				frame(nil)
+				return
+			}
+		}
+		t.Fatalf("no %q on the page", label)
+	}
+	for _, c := range bookModeChoices {
+		if click(T(c.label)); saved().Mode != c.m {
+			t.Errorf("clicked %q: mode %q", c.label, saved().Mode)
 		}
 	}
-	slices.SortFunc(sw, func(a, b image.Point) int { return a.Y - b.Y })
-	click := func(p image.Point) {
-		pos := f32.Pt(float32(p.X), float32(p.Y))
-		r.Queue(
-			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos},
-			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos},
-		)
-		frame(nil)
-		frame(nil)
-	}
-	book, show := sw[len(sw)-2], sw[len(sw)-1]
-	if click(show); saved().ShowInPrompt || !saved().Enabled {
-		t.Fatalf("after clicking the prompt switch: %+v", saved())
-	}
-	if click(show); !saved().ShowInPrompt {
-		t.Fatal("prompt switch does not turn on again")
-	}
 
-	// turning the book off also locks the rest of the card
-	if click(book); saved().Enabled {
-		t.Fatal("still on after clicking the switch")
+	// without automatic tries the number of attempts is locked; the list is not
+	click(T("Choose from a list"))
+	typeIn(&s.concurrency, "3")
+	if got := saved().MaxConcurrency; got != 8 {
+		t.Errorf("concurrency %d edited while automatic tries are off", got)
 	}
 	typeIn(&s.passwords, "zzz")
-	if got := saved().Passwords; !slices.Equal(got, []string{"abc"}) {
-		t.Errorf("edited while off: %q", got)
-	}
-	if click(show); !saved().ShowInPrompt {
-		t.Error("prompt switch works while off")
+	if got := saved().Passwords; !slices.Equal(got, []string{"zzz"}) {
+		t.Errorf("passwords %q, want zzz", got)
 	}
 }
 
@@ -246,7 +243,7 @@ func TestPlannerCheckFailed(t *testing.T) {
 // checked, none for plain archives.
 func TestLockState(t *testing.T) {
 	enc := &engine.Analysis{Encrypted: true}
-	for _, c := range []struct {
+	for i, c := range []struct {
 		it                        planItem
 		encrypted, unlocked, busy bool
 	}{
@@ -255,13 +252,13 @@ func TestLockState(t *testing.T) {
 		{planItem{locked: true}, true, false, false},
 		{planItem{loading: true, password: "x", typed: true}, true, false, true}, // listing the names with it
 		{planItem{an: enc}, true, false, false},
-		{planItem{an: enc, checking: true, tryingBook: true}, true, false, true},
+		{planItem{an: enc, checking: true, tryingBook: true}, true, false, false}, // the book button spins
 		{planItem{an: enc, checking: true}, true, false, true},
 		{planItem{an: enc, password: "secret"}, true, true, false},
 		{planItem{an: enc, password: "secret", typed: true, unverified: true}, true, false, false},
 	} {
 		if e, u, b := c.it.lockState(); e != c.encrypted || u != c.unlocked || b != c.busy {
-			t.Errorf("%+v: got %v %v %v", c.it, e, u, b)
+			t.Errorf("case %d: got %v %v %v", i, e, u, b)
 		}
 	}
 }
@@ -288,28 +285,30 @@ func TestShotPlannerRows(t *testing.T) {
 	testable := sevenzip.Listing{HeadersEncrypted: true} // any Testable listing
 	p.items = []*planItem{
 		{set: archive.Set{First: "plain.zip"}, an: an(false)},
-		{set: archive.Set{First: "content-locked.7z"}, an: an(true), listing: testable},
+		{set: archive.Set{First: "content-tried.7z"}, an: an(true), listing: testable, bookTried: true},
 		{set: archive.Set{First: "content-book.7z"}, an: an(true), listing: testable, checking: true, tryingBook: true},
 		{set: archive.Set{First: "content-wrong.7z"}, an: an(true), listing: testable, pwErr: T("Wrong password, please try again.")},
 		{set: archive.Set{First: "content-unlocked.7z"}, an: an(true), password: "x", typed: true},
 		{set: archive.Set{First: "solid.rar"}, an: an(true), password: "x", typed: true, unverified: true},
 		{set: archive.Set{First: "solid-open.rar"}, an: an(true)},
-		{set: archive.Set{First: "names-locked.7z"}, locked: true},
+		{set: archive.Set{First: "names-locked.7z"}, locked: true, bookTried: true},
 	}
-	s.st.cfg.PasswordBook.Enabled = true
-	s.st.cfg.PasswordBook.ShowInPrompt = true
+	s.st.cfg.PasswordBook.Mode = config.PasswordAuto
 	s.st.cfg.PasswordBook.Passwords = []string{"abc", "密码123"}
 	for _, it := range p.items {
 		it.in.init()
+		// as planner.update does
+		if !it.tryingBook {
+			it.in.setChoices(s.st.cfg.PasswordBook.Passwords)
+		}
+		it.in.trying, it.in.tried = it.tryingBook, it.bookTried
 	}
 	p.items[3].in.ed.SetText("wrong")
 	p.items[5].in.ed.SetText("x")
 	p.items[5].in.save.Value = true
-	for _, i := range []int{5, 6} { // untestable: the book is offered (done by update)
-		p.items[i].in.setChoices(s.st.cfg.PasswordBook.Passwords)
-	}
 	p.items[6].in.open = true
-	sz := image.Pt(600, 720) // the width of the small task window
+	p.items[1].in.open = true // tried: the list says so
+	sz := image.Pt(600, 860)  // the width of the small task window
 	win, err := headless.NewWindow(sz.X, sz.Y)
 	if err != nil {
 		t.Skip(err)
@@ -358,11 +357,12 @@ func TestShotPasswordBook(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		passwords []string
-		on        bool
-	}{"few": {[]string{"abc", "密码123"}, true}, "long": {long, true}, "empty": {nil, true}, "off": {[]string{"abc"}, false}} {
+		mode      config.PasswordMode
+	}{"few": {[]string{"abc", "密码123"}, config.PasswordAuto}, "long": {long, config.PasswordAuto},
+		"empty": {nil, config.PasswordAuto}, "manual": {[]string{"abc"}, config.PasswordManual}} {
 		s, _ := testSettings(t, c.passwords...)
-		s.book.Value = c.on
-		sz := image.Pt(640, 540)
+		s.bookMode.Value = string(c.mode)
+		sz := image.Pt(640, 640)
 		win, err := headless.NewWindow(sz.X, sz.Y)
 		if err != nil {
 			t.Skip(err)

@@ -49,7 +49,8 @@ type PasswordRequest struct {
 	ArchiveName string
 	Retry       bool     // the last password was wrong
 	Choices     []string // saved passwords to pick from
-	CanSave     bool     // offer "save to the password book" (the book is on)
+	BookTried   bool     // the password book (Choices) was tried and none of it works
+	CanSave     bool     // offer "save to the password book" (it is used: PasswordBookSettings.InUse)
 	Save        bool     // initial state of "save to the password book"
 }
 
@@ -259,18 +260,18 @@ func (r *Runner) extract(ctx context.Context, archivePath, outDir, password stri
 	}
 
 	var choices []string // offered to the user
-	if book.Enabled && book.ShowInPrompt {
+	if book.InUse() {
 		choices = book.Passwords
 	}
-	bookTried, asked := false, false
-	save := savePassword && book.Enabled // the last answer to "save to the password book"
+	bookTried, bookFailed, asked := false, false, false
+	save := savePassword && book.InUse() // the last answer to "save to the password book"
 	toSave := ""                         // the password being tried, when the user asked to save it
 	if save {
 		toSave = password
 	}
 	findPassword := func() (string, error) {
 		toSave = ""
-		if !bookTried && book.Enabled && len(book.Passwords) > 0 {
+		if !bookTried && book.AutoTry() && len(book.Passwords) > 0 {
 			bookTried = true
 			probe()
 			if listing.Testable() {
@@ -278,19 +279,19 @@ func (r *Runner) extract(ctx context.Context, archivePath, outDir, password stri
 				if pw, err := FindPassword(ctx, exe, archivePath, listing, book); err == nil {
 					return pw, nil
 				}
-				choices = nil // all of them were tried: picking one is no use
+				bookFailed = true // still offered: the dialog says they were tried
 			}
 		}
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
 		report(i18n.T("Waiting for the password"), -1)
-		pw, sv, ok := r.opt.Prompter.Password(PasswordRequest{
-			ArchiveName: displayName, Retry: asked, Choices: choices, CanSave: book.Enabled, Save: save})
+		pw, sv, ok := r.opt.Prompter.Password(PasswordRequest{ArchiveName: displayName, Retry: asked,
+			Choices: choices, BookTried: bookFailed, CanSave: book.InUse(), Save: save})
 		if !ok {
 			return "", ErrCanceled
 		}
-		asked, save = true, sv && book.Enabled
+		asked, save = true, sv && book.InUse()
 		if save {
 			toSave = pw
 		}

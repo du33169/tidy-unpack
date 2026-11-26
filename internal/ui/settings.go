@@ -34,11 +34,11 @@ type settings struct {
 	list           widget.List
 	pathSynced     string
 
-	book            widget.Bool // password book
+	// password book
 	passwords       widget.Editor
+	bookMode        widget.Enum
 	concurrency     widget.Editor
 	concurrencyEdit bool // the concurrency field has the focus
-	showInPrompt    widget.Bool
 }
 
 var ruleChoices = []struct {
@@ -101,6 +101,17 @@ var shapeInfo = []struct {
 	{config.ShapeMultiple, M("Content is multiple files or folders")},
 }
 
+var bookModeChoices = []struct {
+	m           config.PasswordMode
+	label, desc string
+}{
+	{config.PasswordAuto, M("Try automatically"),
+		M("Try the saved passwords before asking. Where a password cannot be checked quickly, they are offered in a drop-down list instead.")},
+	{config.PasswordManual, M("Choose from a list"),
+		M("Password fields get a drop-down list of the saved passwords; nothing is tried by itself.")},
+	{config.PasswordOff, M("Off"), M("The saved passwords are kept but not used.")},
+}
+
 var conflictSettingChoices = []struct {
 	c                    config.Conflict
 	label, desc, example string
@@ -143,10 +154,9 @@ func (s *settings) load() {
 	s.conflict.Value = string(c.Behavior.OnConflict)
 	s.del.Value = c.Behavior.DeleteArchiveAfterExtract
 	s.nested.Value = c.Behavior.ExtractNestedArchives
-	s.book.Value = c.PasswordBook.Enabled
 	s.passwords.SetText(strings.Join(c.PasswordBook.Passwords, "\n"))
+	s.bookMode.Value = string(c.PasswordBook.Mode)
 	s.concurrency.SetText(strconv.Itoa(c.PasswordBook.MaxConcurrency))
-	s.showInPrompt.Value = c.PasswordBook.ShowInPrompt
 }
 
 // splitPasswords returns the non-empty lines of the password list, as typed
@@ -164,11 +174,6 @@ func (s *settings) updateBook(gtx C) (changed bool) {
 	if !slices.Equal(splitPasswords(s.passwords.Text()), b.Passwords) {
 		s.passwords.SetText(strings.Join(b.Passwords, "\n"))
 	}
-	if s.book.Update(gtx) {
-		b.Enabled = s.book.Value
-		changed = true
-	}
-	gtx = s.bookContext(gtx)
 	for {
 		ev, ok := s.passwords.Update(gtx)
 		if !ok {
@@ -179,8 +184,12 @@ func (s *settings) updateBook(gtx C) (changed bool) {
 			changed = true
 		}
 	}
+	cgtx := gtx
+	if !b.AutoTry() { // locked like the field
+		cgtx = gtx.Disabled()
+	}
 	for {
-		ev, ok := s.concurrency.Update(gtx)
+		ev, ok := s.concurrency.Update(cgtx)
 		if !ok {
 			break
 		}
@@ -199,8 +208,8 @@ func (s *settings) updateBook(gtx C) (changed bool) {
 		s.concurrency.SetText(v)
 	}
 	s.concurrencyEdit = focused
-	if s.showInPrompt.Update(gtx) {
-		b.ShowInPrompt = s.showInPrompt.Value
+	if s.bookMode.Update(gtx) {
+		b.Mode = config.PasswordMode(s.bookMode.Value)
 		changed = true
 	}
 	return changed
@@ -528,30 +537,26 @@ func (s *settings) behaviorCard(gtx C, th *Theme) D {
 	)
 }
 
-// bookContext disables everything but the switch while the book is off.
-func (s *settings) bookContext(gtx C) C {
-	if !s.book.Value {
-		return gtx.Disabled()
-	}
-	return gtx
-}
-
-// passwordBookCard: the passwords tried on encrypted archives before asking.
+// passwordBookCard: the saved passwords, picked from a list when asked for one,
+// or tried automatically before asking.
 func (s *settings) passwordBookCard(gtx C, th *Theme) D {
-	return cardSections(gtx, th, T("Password book"),
-		func(gtx C) D {
+	// a setting with its title and hint on the left, its control on the right
+	setting := func(title, hint string, control layout.Widget) layout.Widget {
+		return func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx C) D {
 					return col(gtx,
-						layout.Rigid(th.Subheading(T("Use the password book")).Layout),
+						layout.Rigid(th.Subheading(title).Layout),
 						vgap(4),
-						layout.Rigid(th.Muted(T("Try the saved passwords on encrypted archives before asking. Archives whose password cannot be checked quickly are skipped.")).Layout),
+						layout.Rigid(th.Muted(hint).Layout),
 					)
 				}),
 				hgap(12),
-				layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.book) }),
+				layout.Rigid(control),
 			)
-		},
+		}
+	}
+	return cardSections(gtx, th, T("Password book"),
 		func(gtx C) D {
 			return col(gtx,
 				layout.Rigid(th.Subheading(T("Passwords")).Layout),
@@ -559,7 +564,6 @@ func (s *settings) passwordBookCard(gtx C, th *Theme) D {
 				layout.Rigid(th.Muted(T("One per line. Saved as plain text in the settings file.")).Layout),
 				vgap(10),
 				layout.Rigid(func(gtx C) D {
-					gtx = s.bookContext(gtx)
 					// a few lines tall, scrolls when the list is longer
 					gtx.Constraints.Min.Y = gtx.Dp(104)
 					gtx.Constraints.Max.Y = gtx.Dp(208)
@@ -568,36 +572,25 @@ func (s *settings) passwordBookCard(gtx C, th *Theme) D {
 			)
 		},
 		func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D {
-					return col(gtx,
-						layout.Rigid(th.Subheading(T("Maximum simultaneous attempts")).Layout),
-						vgap(4),
-						layout.Rigid(th.Muted(T("Each attempt runs its own 7-Zip process (1–{{.Max}}).",
-							"Max", config.MaxPasswordConcurrency)).Layout),
-					)
-				}),
-				hgap(12),
-				layout.Rigid(func(gtx C) D {
-					gtx = s.bookContext(gtx)
-					gtx.Constraints.Max.X = gtx.Dp(64)
-					return th.Field(gtx, &s.concurrency, "")
-				}),
-			)
+			segs := make([]segment, len(bookModeChoices))
+			desc := ""
+			for i, c := range bookModeChoices {
+				segs[i] = segment{string(c.m), T(c.label)}
+				if string(c.m) == s.bookMode.Value {
+					desc = T(c.desc)
+				}
+			}
+			return th.SegmentedRow(gtx, th.Subheading(T("Use the password book")).Layout, &s.bookMode, segs, desc)
 		},
-		func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D {
-					return col(gtx,
-						layout.Rigid(th.Subheading(T("Choose from the list when asked for a password")).Layout),
-						vgap(4),
-						layout.Rigid(th.Muted(T("Adds a drop-down list of the saved passwords to the password dialog.")).Layout),
-					)
-				}),
-				hgap(12),
-				layout.Rigid(func(gtx C) D { return th.Switch(s.bookContext(gtx), &s.showInPrompt) }),
-			)
-		},
+		setting(T("Maximum simultaneous attempts"),
+			T("Each attempt runs its own 7-Zip process (1–{{.Max}}).", "Max", config.MaxPasswordConcurrency),
+			func(gtx C) D {
+				if s.bookMode.Value != string(config.PasswordAuto) { // only automatic tries run several at a time
+					gtx = gtx.Disabled()
+				}
+				gtx.Constraints.Max.X = gtx.Dp(64)
+				return th.Field(gtx, &s.concurrency, "")
+			}),
 	)
 }
 

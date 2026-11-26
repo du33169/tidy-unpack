@@ -197,6 +197,7 @@ func newPasswordModal(req engine.PasswordRequest) *passwordModal {
 	m := &passwordModal{name: req.ArchiveName, retry: req.Retry, canSave: req.CanSave}
 	m.in.init()
 	m.in.setChoices(req.Choices)
+	m.in.tried = req.BookTried
 	m.in.save.Value = req.Save && req.CanSave
 	m.answer.init()
 	return m

@@ -93,6 +93,7 @@ type planItem struct {
 	unverified bool   // password could not be checked before extraction
 	checking   bool   // a password check is running
 	tryingBook bool   // ... with the passwords of the password book
+	bookTried  bool   // the password book was tried automatically, none of it works
 	checkErr   bool   // the typed password could not be checked (not a wrong password): taken unverified
 	pwErr      string // the typed password is wrong, or could not be checked
 
@@ -253,10 +254,14 @@ func (p *planner) inspect(it *planItem) {
 			return engine.Inspect(ctx, exe, set, pw)
 		}
 		an, listing, err := inspect(pw)
-		if errors.Is(err, sevenzip.ErrPassword) && pw == "" { // encrypted names
-			if found, ferr := engine.FindPassword(ctx, exe, set.First, listing, cfg.PasswordBook); ferr == nil {
+		bookTried := false
+		if b := cfg.PasswordBook; errors.Is(err, sevenzip.ErrPassword) && pw == "" && // encrypted names
+			b.AutoTry() && len(b.Passwords) > 0 && listing.Testable() {
+			if found, ferr := engine.FindPassword(ctx, exe, set.First, listing, b); ferr == nil {
 				pw = found
 				an, _, err = inspect(pw)
+			} else {
+				bookTried = true
 			}
 		}
 		if ctx.Err() != nil {
@@ -268,6 +273,9 @@ func (p *planner) inspect(it *planItem) {
 			}
 			if err == nil && pw != it.password { // from the password book
 				it.password, it.typed = pw, false
+			}
+			if bookTried {
+				it.bookTried = true
 			}
 			p.inspected(it, an, listing, err)
 		})
@@ -292,7 +300,7 @@ func (p *planner) inspected(it *planItem, an engine.Analysis, listing sevenzip.L
 	// readable names but encrypted content: look for the password in the
 	// book while the preview is shown
 	book := p.st.cfg.PasswordBook
-	if an.Encrypted && it.password == "" && book.Enabled && len(book.Passwords) > 0 && listing.Testable() {
+	if an.Encrypted && it.password == "" && book.AutoTry() && len(book.Passwords) > 0 && listing.Testable() {
 		p.check(it, book.Passwords, false)
 	}
 	it.an = &an
@@ -340,6 +348,7 @@ func (p *planner) check(it *planItem, passwords []string, typed bool) {
 			case err == nil:
 				it.password, it.typed, it.unverified = found, typed, false
 			case !typed:
+				it.bookTried = true
 			case errors.Is(err, sevenzip.ErrPassword):
 				it.pwErr = T("Wrong password, please try again.")
 			default:
@@ -467,13 +476,14 @@ func (p *planner) update(gtx C) {
 		if !it.showField() {
 			continue
 		}
-		// the book is offered where it was not tried: formats that cannot be
-		// checked quickly
+		// offered once the automatic tries are over (the list then says
+		// they were tried)
 		var choices []string
-		if book.Enabled && book.ShowInPrompt && !it.locked && !it.listing.Testable() {
+		if book.InUse() && !it.tryingBook {
 			choices = book.Passwords
 		}
 		it.in.setChoices(choices)
+		it.in.trying, it.in.tried = it.tryingBook, it.bookTried
 		submit, changed := it.in.update(gtx)
 		if it.unlock.Clicked(gtx) {
 			submit = true
@@ -668,13 +678,15 @@ func (it *planItem) lockState() (encrypted, unlocked, busy bool) {
 		return false, false, false
 	}
 	busy = it.checking || it.loading
-	return true, !busy && !it.locked && it.password != "" && !it.unverified, busy
+	unlocked = !busy && !it.locked && it.password != "" && !it.unverified
+	// the password book button spins while the book is tried
+	return true, unlocked, busy && !it.tryingBook
 }
 
 // passwordMessage is the state of the password shown under the field.
 func (it *planItem) passwordMessage() (string, color.NRGBA) {
 	switch {
-	case it.tryingBook: // the lock icon spins
+	case it.tryingBook: // the password book button spins
 		return "", colFaint
 	case it.checking:
 		return T("Checking the password…"), colFaint
@@ -720,7 +732,8 @@ func (p *planner) passwordLine(gtx C, th *Theme, it *planItem) D {
 						})
 					}),
 					layout.Rigid(func(gtx C) D {
-						if !p.st.cfg.PasswordBook.Enabled || it.tryingBook {
+						if !p.st.cfg.PasswordBook.InUse() || it.tryingBook {
+							// while the book is tried the field is locked too
 							return D{}
 						}
 						return layout.Inset{Left: 12}.Layout(gtx, func(gtx C) D {
@@ -1035,7 +1048,7 @@ func jobsFor(items []*planItem, opt batchOptions) ([]archive.Set, []engine.Plan)
 		}
 		del, cont := opt.DeleteOriginal, opt.Continue
 		sets[i] = it.set
-		// the engine saves only while the password book is on
+		// the engine saves only while the password book is in use
 		plans[i] = engine.Plan{DeleteOriginal: &del, Continue: &cont, Password: it.password,
 			SavePassword: it.typed && it.in.save.Value}
 		if it.an != nil {

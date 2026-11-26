@@ -31,11 +31,11 @@ func Inspect(ctx context.Context, exe string, set archive.Set, password string) 
 }
 
 // FindPassword looks for the password of an encrypted archive in the password
-// book; sevenzip.ErrPassword means it is off, no password in it works, or they
-// cannot be tested quickly (l.Testable). Other errors mean the passwords could
-// not be tested (see sevenzip.FindPassword).
+// book; sevenzip.ErrPassword means automatic tries are off, no password in it
+// works, or they cannot be tested quickly (l.Testable). Other errors mean the
+// passwords could not be tested (see sevenzip.FindPassword).
 func FindPassword(ctx context.Context, exe, archivePath string, l sevenzip.Listing, book config.PasswordBookSettings) (string, error) {
-	if !book.Enabled {
+	if !book.AutoTry() {
 		return "", sevenzip.ErrPassword
 	}
 	return sevenzip.FindPassword(ctx, exe, archivePath, l, book.Passwords, book.MaxConcurrency)
