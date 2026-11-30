@@ -1,0 +1,158 @@
+package ui
+
+import (
+	"gioui.org/layout"
+	"gioui.org/widget"
+	"github.com/ncruces/zenity"
+
+	"tidyunpack/internal/i18n"
+	"tidyunpack/internal/sevenzip"
+	"tidyunpack/internal/winx"
+)
+
+// The "General" tab: the language, 7-Zip and the Explorer context menu.
+
+func (s *settings) setSevenZip(p string) {
+	s.st.cfg.Integration.SevenZipPath = p
+	s.st.save()
+	s.st.refresh()
+}
+
+// updateGeneral handles the general tab. Its settings are saved by the calls
+// that apply them (language, 7-Zip path, context menu).
+func (s *settings) updateGeneral(gtx C) {
+	c := s.st.cfg
+	// config may have been changed elsewhere (wizard / home "Detect")
+	if c.Integration.SevenZipPath != s.pathSynced {
+		s.path.SetText(c.Integration.SevenZipPath)
+		s.pathSynced = c.Integration.SevenZipPath
+	}
+	for {
+		ev, ok := s.path.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, ok := ev.(widget.ChangeEvent); ok && s.path.Text() != c.Integration.SevenZipPath {
+			s.pathSynced = s.path.Text()
+			s.setSevenZip(s.pathSynced)
+		}
+	}
+	if s.lang.Update(gtx) {
+		code := s.lang.Value
+		if code == "system" {
+			code = ""
+		}
+		s.st.setLanguage(code)
+	}
+	if s.browse.Clicked(gtx) {
+		go func() {
+			p, err := zenity.SelectFile(zenity.Title(T("Select 7z.exe")),
+				zenity.FileFilters{{Name: "7z.exe", Patterns: []string{"7z.exe", "7za.exe", "7zz.exe"}, CaseFold: true}})
+			if err == nil && p != "" {
+				s.st.post(func() { s.setSevenZip(p) })
+			}
+		}()
+	}
+	if s.detect.Clicked(gtx) {
+		s.st.background(func() {
+			if d, ok := sevenzip.Detect(); ok {
+				s.st.post(func() { s.setSevenZip(d.Path) })
+			}
+		})
+	}
+	if s.menu.Update(gtx) {
+		s.menuErr = ""
+		s.st.setMenu(s.menu.Value, func(err error) {
+			if err != nil {
+				s.st.post(func() { s.menuErr = err.Error() })
+			}
+		})
+	}
+	if _, _, menu := s.st.status(); !s.st.busy() {
+		s.menu.Value = menu == winx.MenuInstalled
+	}
+}
+
+// languageCard: the language of the interface.
+func (s *settings) languageCard(gtx C, th *Theme) D {
+	return Card(gtx, func(gtx C) D {
+		segs := []segment{{"system", T("System")}}
+		for _, l := range i18n.Languages {
+			segs = append(segs, segment{l.Code, l.Native})
+		}
+		return th.SegmentedRow(gtx, th.Heading(T("Language")).Layout, &s.lang, segs, "")
+	})
+}
+
+// integrationCard: 7-Zip and the Explorer context menu.
+func (s *settings) integrationCard(gtx C, th *Theme) D {
+	return cardSections(gtx, th, T("Integration"),
+		func(gtx C) D {
+			ver, szErr, _ := s.st.status()
+			return col(gtx,
+				layout.Rigid(func(gtx C) D {
+					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(th.Subheading("7-Zip").Layout),
+						hgap(12),
+						layout.Flexed(1, func(gtx C) D {
+							l := th.Text(12.5, colSuccess, T("Ready · version {{.Version}}", "Version", ver))
+							if ver == "" {
+								l = th.Text(12.5, colWarn, T("Not usable")+" · "+szErr)
+							}
+							l.MaxLines = 1
+							l.Truncator = "…"
+							return l.Layout(gtx)
+						}),
+					)
+				}),
+				vgap(10),
+				layout.Rigid(func(gtx C) D {
+					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx C) D { return th.Field(gtx, &s.path, T("Path of 7z.exe")) }),
+						hgap(8),
+						layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.browse, btnSecondary, T("Browse…")) }),
+						hgap(6),
+						layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.detect, btnSecondary, T("Detect")) }),
+					)
+				}),
+			)
+		},
+		func(gtx C) D {
+			_, _, menu := s.st.status()
+			outdated := menu == winx.MenuOutdated
+			return col(gtx,
+				layout.Rigid(func(gtx C) D {
+					return row(gtx,
+						layout.Flexed(1, th.Subheading(T("Explorer context menu")).Layout),
+						hgap(12),
+						layout.Rigid(func(gtx C) D {
+							if s.st.busy() {
+								gtx = gtx.Disabled()
+							}
+							return th.Switch(gtx, &s.menu)
+						}),
+					)
+				}),
+				vgap(4),
+				layout.Rigid(func(gtx C) D {
+					desc := th.Muted(T("Add {{.App}} actions to the right-click menu of archives", "App", appName))
+					if !outdated {
+						return desc.Layout(gtx)
+					}
+					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(desc.Layout),
+						layout.Rigid(th.Muted("  ·  ").Layout),
+						layout.Flexed(1, th.Text(13, colAccent,
+							T("Context menu currently points to an old location; turn it on to overwrite it automatically")).Layout),
+					)
+				}),
+				layout.Rigid(func(gtx C) D {
+					if s.menuErr == "" {
+						return D{}
+					}
+					return layout.Inset{Top: 6}.Layout(gtx, th.Text(12, colDanger, s.menuErr).Layout)
+				}),
+			)
+		},
+	)
+}

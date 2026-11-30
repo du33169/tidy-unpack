@@ -1,37 +1,38 @@
 package ui
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
 	"gioui.org/layout"
-	"gioui.org/text"
 	"gioui.org/widget"
-	"github.com/ncruces/zenity"
-
-	"tidyunpack/internal/archive"
-	"tidyunpack/internal/config"
-	"tidyunpack/internal/i18n"
-	"tidyunpack/internal/sevenzip"
-	"tidyunpack/internal/winx"
 )
+
+// The settings page: a fixed title with tabs, and the cards of the shown tab.
+// Each tab has its own file (settings_*.go) with its cards and the handling of
+// their input. Only the display is split into tabs: the settings file is not.
 
 type settings struct {
 	st *state
 
+	page      widget.Enum // settingsPages key of the shown tab
+	pageShown string      // the tab the list's scroll position belongs to
+	list      widget.List
+
+	// general
 	lang           widget.Enum
 	path           widget.Editor
+	pathSynced     string
 	browse, detect widget.Clickable
-	rule           widget.Enum
-	shapes         [4]widget.Enum
-	shown          [4]widget.Enum // read-only display of the effective action
-	del            widget.Bool
-	nested         widget.Bool
 	menu           widget.Bool
 	menuErr        string
-	list           widget.List
-	pathSynced     string
+
+	// extraction
+	rule   widget.Enum
+	shapes [4]widget.Enum
+	shown  [4]widget.Enum // read-only display of the effective action
+	del    widget.Bool
+	nested widget.Bool
 
 	// password book
 	passwords       widget.Editor
@@ -40,66 +41,21 @@ type settings struct {
 	concurrencyEdit bool // the concurrency field has the focus
 }
 
-var ruleChoices = []struct {
-	r           config.Rule
-	label, desc string
-}{
-	{config.RuleDefault, M("Default"), M("Pick the tidiest result for each kind of content")},
-	{config.RuleParent, M("Create parent folder"), M("Always put the content into a new folder named after the archive")},
-	{config.RuleHere, M("Extract here"), M("Put the content straight into the destination as it is, without a parent folder")},
-	{config.RuleAsk, M("Ask every time"), M("Show the content tree every time and choose which levels to keep")},
-	{config.RulePerType, M("Set per type"), M("Configure the four content types below")},
-}
+const (
+	pageGeneral    = "general"
+	pageExtraction = "extraction"
+	pagePasswords  = "passwords"
+)
 
-func ruleDesc(r string) string {
-	for _, c := range ruleChoices {
-		if string(c.r) == r {
-			return T(c.desc)
-		}
-	}
-	return ""
-}
-
-// withExample appends "· Example: …" to a description, on the same line.
-func withExample(desc, example string) string {
-	if example == "" {
-		return desc
-	}
-	return desc + "  ·  " + T("Example: {{.Example}}", "Example", example)
-}
-
-// shapeDesc is the description of action a for a content type, with the result for x.zip.
-func shapeDesc(shape config.Shape, a config.Action) string {
-	d := config.ActionDesc(shape, a)
-	if d == "" {
-		return ""
-	}
-	return withExample(T(d), config.ActionResult(shape, a))
-}
-
-var shapeInfo = []struct {
-	s     config.Shape
-	title string
-}{
-	{config.ShapeSingleFile, M("Content is a single file")},
-	{config.ShapeSingleDir, M("Content is a single folder")},
-	{config.ShapeNested, M("Content is a chain of nested folders")},
-	{config.ShapeMultiple, M("Content is multiple files or folders")},
-}
-
-var bookModeChoices = []struct {
-	m           config.PasswordMode
-	label, desc string
-}{
-	{config.PasswordAuto, M("Try automatically"),
-		M("Try the saved passwords before asking. Where a password cannot be checked quickly, they are offered in a drop-down list instead.")},
-	{config.PasswordManual, M("Choose from a list"),
-		M("Password fields get a drop-down list of the saved passwords; nothing is tried by itself.")},
-	{config.PasswordOff, M("Off"), M("The saved passwords are kept but not used.")},
+var settingsPages = []struct{ key, label string }{
+	{pageGeneral, M("General")},
+	{pageExtraction, M("Extraction")},
+	{pagePasswords, M("Password book")},
 }
 
 func newSettings(st *state) *settings {
 	s := &settings{st: st}
+	s.page.Value = pageGeneral
 	s.list.Axis = layout.Vertical
 	s.path.SingleLine = true
 	s.concurrency.SingleLine = true
@@ -129,191 +85,82 @@ func (s *settings) load() {
 	s.concurrency.SetText(strconv.Itoa(c.PasswordBook.MaxConcurrency))
 }
 
-// splitPasswords returns the non-empty lines of the password list, as typed
-// (spaces may be part of a password).
-func splitPasswords(text string) []string {
-	lines := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
-	return slices.DeleteFunc(lines, func(l string) bool { return l == "" })
-}
-
-// updateBook handles the password book card and reports whether the settings
-// were changed.
-func (s *settings) updateBook(gtx C) (changed bool) {
-	b := &s.st.cfg.PasswordBook
-	// the list may have been changed elsewhere (a password saved when asked)
-	if !slices.Equal(splitPasswords(s.passwords.Text()), b.Passwords) {
-		s.passwords.SetText(strings.Join(b.Passwords, "\n"))
-	}
-	for {
-		ev, ok := s.passwords.Update(gtx)
-		if !ok {
-			break
-		}
-		if _, ok := ev.(widget.ChangeEvent); ok {
-			b.Passwords = splitPasswords(s.passwords.Text())
-			changed = true
-		}
-	}
-	cgtx := gtx
-	if !b.AutoTry() { // locked like the field
-		cgtx = gtx.Disabled()
-	}
-	for {
-		ev, ok := s.concurrency.Update(cgtx)
-		if !ok {
-			break
-		}
-		if _, ok := ev.(widget.ChangeEvent); ok {
-			// out of range or empty: keep the last valid value
-			n, err := strconv.Atoi(s.concurrency.Text())
-			if err == nil && n >= 1 && n <= config.MaxPasswordConcurrency && n != b.MaxConcurrency {
-				b.MaxConcurrency = n
-				changed = true
-			}
-		}
-	}
-	// when the field is left, show the value in effect
-	focused := gtx.Focused(&s.concurrency)
-	if v := strconv.Itoa(b.MaxConcurrency); s.concurrencyEdit && !focused && s.concurrency.Text() != v {
-		s.concurrency.SetText(v)
-	}
-	s.concurrencyEdit = focused
-	if s.bookMode.Update(gtx) {
-		b.Mode = config.PasswordMode(s.bookMode.Value)
-		changed = true
-	}
-	return changed
-}
-
-func (s *settings) setSevenZip(p string) {
-	s.st.cfg.Integration.SevenZipPath = p
-	s.st.save()
-	s.st.refresh()
-}
-
+// update handles the input of every tab (the hidden ones have none, but keep
+// their widgets in sync with the config) and saves what was changed.
 func (s *settings) update(gtx C) {
-	c := s.st.cfg
-	changed := false
-	// config may have been changed elsewhere (wizard / home "Detect")
-	if c.Integration.SevenZipPath != s.pathSynced {
-		s.path.SetText(c.Integration.SevenZipPath)
-		s.pathSynced = c.Integration.SevenZipPath
-	}
-	for {
-		ev, ok := s.path.Update(gtx)
-		if !ok {
-			break
-		}
-		if _, ok := ev.(widget.ChangeEvent); ok && s.path.Text() != c.Integration.SevenZipPath {
-			s.pathSynced = s.path.Text()
-			s.setSevenZip(s.pathSynced)
-		}
-	}
-	if s.lang.Update(gtx) {
-		code := s.lang.Value
-		if code == "system" {
-			code = ""
-		}
-		s.st.setLanguage(code)
-	}
-	if s.browse.Clicked(gtx) {
-		go func() {
-			p, err := zenity.SelectFile(zenity.Title(T("Select 7z.exe")),
-				zenity.FileFilters{{Name: "7z.exe", Patterns: []string{"7z.exe", "7za.exe", "7zz.exe"}, CaseFold: true}})
-			if err == nil && p != "" {
-				s.st.post(func() { s.setSevenZip(p) })
-			}
-		}()
-	}
-	if s.detect.Clicked(gtx) {
-		s.st.background(func() {
-			if d, ok := sevenzip.Detect(); ok {
-				s.st.post(func() { s.setSevenZip(d.Path) })
-			}
-		})
-	}
-	if s.rule.Update(gtx) {
-		c.Rule.Global = config.Rule(s.rule.Value)
-		changed = true
-	}
-	for i, si := range shapeInfo {
-		if s.shapes[i].Update(gtx) {
-			*c.ShapeAction(si.s) = config.Action(s.shapes[i].Value)
-			changed = true
-		}
-	}
-	if s.del.Update(gtx) {
-		c.Behavior.DeleteArchiveAfterExtract = s.del.Value
-		changed = true
-	}
-	if s.nested.Update(gtx) {
-		c.Behavior.ExtractNestedArchives = s.nested.Value
-		changed = true
-	}
+	s.updateGeneral(gtx)
+	changed := s.updateExtraction(gtx)
 	if s.updateBook(gtx) {
 		changed = true
 	}
-	if s.menu.Update(gtx) {
-		s.menuErr = ""
-		s.st.setMenu(s.menu.Value, func(err error) {
-			if err != nil {
-				s.st.post(func() { s.menuErr = err.Error() })
-			}
-		})
-	}
-	if _, _, menu := s.st.status(); !s.st.busy() {
-		s.menu.Value = menu == winx.MenuInstalled
-	}
 	if changed {
 		s.st.save()
+	}
+	s.page.Update(gtx)
+	if s.page.Value != s.pageShown { // each tab starts at its top
+		s.list.Position = layout.Position{}
+		s.pageShown = s.page.Value
+	}
+}
+
+// cards returns the cards of the shown tab.
+func (s *settings) cards(th *Theme) []layout.Widget {
+	switch s.page.Value {
+	case pageExtraction:
+		return []layout.Widget{
+			func(gtx C) D { return s.extractionCard(gtx, th) },
+			func(gtx C) D { return s.behaviorCard(gtx, th) },
+		}
+	case pagePasswords:
+		return []layout.Widget{
+			func(gtx C) D { return s.passwordBookCard(gtx, th) },
+		}
+	default:
+		return []layout.Widget{
+			func(gtx C) D { return s.languageCard(gtx, th) },
+			func(gtx C) D { return s.integrationCard(gtx, th) },
+		}
 	}
 }
 
 func (s *settings) Layout(gtx C, th *Theme) D {
 	s.update(gtx)
-	custom := s.rule.Value == string(config.RulePerType)
+	sections := append(s.cards(th), func(gtx C) D {
+		s.st.mu.Lock()
+		saveErr := s.st.saveErr
+		s.st.mu.Unlock()
+		if saveErr != "" {
+			return th.Text(12, colDanger, saveErr).Layout(gtx)
+		}
+		return D{}
+	})
 
-	sections := []layout.Widget{
-		func(gtx C) D {
-			return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx C) D {
+	// the title and the tabs stay in place; the tab's cards scroll
+	return col(gtx,
+		layout.Rigid(func(gtx C) D {
+			return layout.Inset{Top: 28, Left: 28, Right: 28, Bottom: 18}.Layout(gtx, func(gtx C) D {
+				segs := make([]segment, len(settingsPages))
+				for i, p := range settingsPages {
+					segs[i] = segment{p.key, T(p.label)}
+				}
 				return col(gtx,
 					layout.Rigid(th.Title(T("Settings")).Layout),
 					vgap(4),
 					layout.Rigid(th.Muted(T("Changes are saved automatically.")).Layout),
+					vgap(16),
+					layout.Rigid(func(gtx C) D {
+						gtx.Constraints.Min.X = 0 // natural width, left-aligned
+						return th.Segmented(gtx, &s.page, segs)
+					}),
 				)
 			})
-		},
-		// language
-		func(gtx C) D {
-			return Card(gtx, func(gtx C) D {
-				segs := []segment{{"system", T("System")}}
-				for _, l := range i18n.Languages {
-					segs = append(segs, segment{l.Code, l.Native})
-				}
-				return th.SegmentedRow(gtx, th.Heading(T("Language")).Layout, &s.lang, segs, "")
+		}),
+		layout.Flexed(1, func(gtx C) D {
+			return th.list(gtx, &s.list, len(sections), func(gtx C, i int) D {
+				return layout.Inset{Left: 28, Right: 28, Bottom: 14}.Layout(gtx, sections[i])
 			})
-		},
-		func(gtx C) D { return s.integrationCard(gtx, th) },
-		func(gtx C) D { return s.extractionCard(gtx, th, custom) },
-		func(gtx C) D { return s.behaviorCard(gtx, th) },
-		func(gtx C) D { return s.passwordBookCard(gtx, th) },
-		func(gtx C) D {
-			s.st.mu.Lock()
-			saveErr := s.st.saveErr
-			s.st.mu.Unlock()
-			if saveErr != "" {
-				return th.Text(12, colDanger, saveErr).Layout(gtx)
-			}
-			return D{}
-		},
-	}
-	return th.list(gtx, &s.list, len(sections), func(gtx C, i int) D {
-		in := layout.Inset{Left: 28, Right: 28, Bottom: 14}
-		if i == 0 {
-			in.Top = 28
-		}
-		return in.Layout(gtx, sections[i])
-	})
+		}),
+	)
 }
 
 // labeledDivider is a hairline with a small label in the middle.
@@ -345,234 +192,4 @@ func cardSections(gtx C, th *Theme, heading string, items ...layout.Widget) D {
 		}
 		return col(gtx, children...)
 	})
-}
-
-// integrationCard: 7-Zip and the Explorer context menu.
-func (s *settings) integrationCard(gtx C, th *Theme) D {
-	return cardSections(gtx, th, T("Integration"),
-		func(gtx C) D {
-			ver, szErr, _ := s.st.status()
-			return col(gtx,
-				layout.Rigid(func(gtx C) D {
-					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
-						layout.Rigid(th.Subheading("7-Zip").Layout),
-						hgap(12),
-						layout.Flexed(1, func(gtx C) D {
-							l := th.Text(12.5, colSuccess, T("Ready · version {{.Version}}", "Version", ver))
-							if ver == "" {
-								l = th.Text(12.5, colWarn, T("Not usable")+" · "+szErr)
-							}
-							l.MaxLines = 1
-							l.Truncator = "…"
-							return l.Layout(gtx)
-						}),
-					)
-				}),
-				vgap(10),
-				layout.Rigid(func(gtx C) D {
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx C) D { return th.Field(gtx, &s.path, T("Path of 7z.exe")) }),
-						hgap(8),
-						layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.browse, btnSecondary, T("Browse…")) }),
-						hgap(6),
-						layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.detect, btnSecondary, T("Detect")) }),
-					)
-				}),
-			)
-		},
-		func(gtx C) D {
-			_, _, menu := s.st.status()
-			outdated := menu == winx.MenuOutdated
-			return col(gtx,
-				layout.Rigid(func(gtx C) D {
-					return row(gtx,
-						layout.Flexed(1, th.Subheading(T("Explorer context menu")).Layout),
-						hgap(12),
-						layout.Rigid(func(gtx C) D {
-							if s.st.busy() {
-								gtx = gtx.Disabled()
-							}
-							return th.Switch(gtx, &s.menu)
-						}),
-					)
-				}),
-				vgap(4),
-				layout.Rigid(func(gtx C) D {
-					desc := th.Muted(T("Add {{.App}} actions to the right-click menu of archives", "App", appName))
-					if !outdated {
-						return desc.Layout(gtx)
-					}
-					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
-						layout.Rigid(desc.Layout),
-						layout.Rigid(th.Muted("  ·  ").Layout),
-						layout.Flexed(1, th.Text(13, colAccent,
-							T("Context menu currently points to an old location; turn it on to overwrite it automatically")).Layout),
-					)
-				}),
-				layout.Rigid(func(gtx C) D {
-					if s.menuErr == "" {
-						return D{}
-					}
-					return layout.Inset{Top: 6}.Layout(gtx, th.Text(12, colDanger, s.menuErr).Layout)
-				}),
-			)
-		},
-	)
-}
-
-// extractionCard: the auto extraction rule and the per-content-type actions.
-// The per-type part is introduced by a divider with a centered label, so it
-// reads as a section of the card rather than another option.
-func (s *settings) extractionCard(gtx C, th *Theme, custom bool) D {
-	return Card(gtx, func(gtx C) D {
-		segs := make([]segment, len(ruleChoices))
-		for i, r := range ruleChoices {
-			segs[i] = segment{string(r.r), T(r.label)}
-		}
-		desc := T("Used when the auto extraction rule is \"Set per type\".")
-		if !custom {
-			desc = T("Decided by the current rule; the effective choice is shown.")
-		}
-		children := []layout.FlexChild{
-			layout.Rigid(th.Heading(T("Extraction")).Layout),
-			vgap(16),
-			layout.Rigid(func(gtx C) D {
-				return th.SegmentedRow(gtx, th.Subheading(T("Auto extraction rule")).Layout,
-					&s.rule, segs, ruleDesc(s.rule.Value))
-			}),
-			vgap(20),
-			layout.Rigid(func(gtx C) D { return labeledDivider(gtx, th, T("Per content type")) }),
-			vgap(4),
-			layout.Rigid(func(gtx C) D {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				l := th.Small(desc)
-				l.Alignment = text.Middle
-				return l.Layout(gtx)
-			}),
-		}
-		for i, si := range shapeInfo {
-			i, si := i, si
-			children = append(children, vgap(14), layout.Rigid(func(gtx C) D {
-				return s.shapeGroup(gtx, th, i, si.s, T(si.title), "x.zip → "+config.ShapeSample(si.s), custom)
-			}))
-		}
-		return col(gtx, children...)
-	})
-}
-
-// behaviorCard: deleting the original archive and continuous extraction.
-// Destination conflicts are always asked (see the conflict dialog).
-func (s *settings) behaviorCard(gtx C, th *Theme) D {
-	return cardSections(gtx, th, T("Behavior"),
-		func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D {
-					return col(gtx,
-						layout.Rigid(th.Subheading(T("Delete the original archive after extraction")).Layout),
-						vgap(4),
-						layout.Rigid(th.Muted(T("Moved to the Recycle Bin; all volumes of a split archive are deleted")).Layout),
-					)
-				}),
-				hgap(12),
-				layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.del) }),
-			)
-		},
-		func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D {
-					return col(gtx,
-						layout.Rigid(th.Subheading(T("Continuous extraction")).Layout),
-						vgap(4),
-						layout.Rigid(th.Muted(T("If the result is a single archive (e.g. the .tar of a .tar.gz), extract it again with the auto extraction rule.")).Layout),
-						vgap(4),
-						layout.Rigid(th.Muted(T("Formats: {{.List}}",
-							"List", strings.Join(archive.NestedExtensions, " "))).Layout),
-					)
-				}),
-				hgap(12),
-				layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.nested) }),
-			)
-		},
-	)
-}
-
-// passwordBookCard: the saved passwords, picked from a list when asked for one,
-// or tried automatically before asking.
-func (s *settings) passwordBookCard(gtx C, th *Theme) D {
-	// a setting with its title and hint on the left, its control on the right
-	setting := func(title, hint string, control layout.Widget) layout.Widget {
-		return func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D {
-					return col(gtx,
-						layout.Rigid(th.Subheading(title).Layout),
-						vgap(4),
-						layout.Rigid(th.Muted(hint).Layout),
-					)
-				}),
-				hgap(12),
-				layout.Rigid(control),
-			)
-		}
-	}
-	return cardSections(gtx, th, T("Password book"),
-		func(gtx C) D {
-			return col(gtx,
-				layout.Rigid(th.Subheading(T("Passwords")).Layout),
-				vgap(4),
-				layout.Rigid(th.Muted(T("One per line. Saved as plain text in the settings file.")).Layout),
-				vgap(10),
-				layout.Rigid(func(gtx C) D {
-					// a few lines tall, scrolls when the list is longer
-					gtx.Constraints.Min.Y = gtx.Dp(104)
-					gtx.Constraints.Max.Y = gtx.Dp(208)
-					return th.Field(gtx, &s.passwords, "")
-				}),
-			)
-		},
-		func(gtx C) D {
-			segs := make([]segment, len(bookModeChoices))
-			desc := ""
-			for i, c := range bookModeChoices {
-				segs[i] = segment{string(c.m), T(c.label)}
-				if string(c.m) == s.bookMode.Value {
-					desc = T(c.desc)
-				}
-			}
-			return th.SegmentedRow(gtx, th.Subheading(T("Use the password book")).Layout, &s.bookMode, segs, desc)
-		},
-		setting(T("Maximum simultaneous attempts"),
-			T("Each attempt runs its own 7-Zip process (1–{{.Max}}).", "Max", config.MaxPasswordConcurrency),
-			func(gtx C) D {
-				if s.bookMode.Value != string(config.PasswordAuto) { // only automatic tries run several at a time
-					gtx = gtx.Disabled()
-				}
-				gtx.Constraints.Max.X = gtx.Dp(64)
-				return th.Field(gtx, &s.concurrency, "")
-			}),
-	)
-}
-
-func (s *settings) shapeGroup(gtx C, th *Theme, i int, shape config.Shape, title, hint string, custom bool) D {
-	enum := &s.shapes[i]
-	if !custom {
-		// show the effective action, read-only
-		enum = &s.shown[i]
-		enum.Value = string(s.st.cfg.Resolve(s.st.cfg.Rule.Global, shape))
-		gtx = gtx.Disabled()
-	}
-	actions := config.ActionsFor(shape)
-	segs := make([]segment, len(actions))
-	for i, a := range actions {
-		segs[i] = segment{string(a), T(config.ActionLabel(a))}
-	}
-	desc := shapeDesc(shape, config.Action(enum.Value))
-	heading := func(gtx C) D {
-		return row(gtx,
-			layout.Rigid(th.Body(title).Layout),
-			hgap(8),
-			layout.Rigid(th.Small(hint).Layout),
-		)
-	}
-	return th.SegmentedRow(gtx, heading, enum, segs, desc)
 }

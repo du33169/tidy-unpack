@@ -42,6 +42,7 @@ func testSettings(t *testing.T, passwords ...string) (*settings, string) {
 // router, no real input).
 func TestPasswordBookCard(t *testing.T) {
 	s, path := testSettings(t)
+	s.page.Value = pagePasswords
 	th := NewTheme()
 	var r input.Router
 	var ops op.Ops
@@ -123,6 +124,52 @@ func TestPasswordBookCard(t *testing.T) {
 	typeIn(&s.passwords, "zzz")
 	if got := saved().Passwords; !slices.Equal(got, []string{"zzz"}) {
 		t.Errorf("passwords %q, want zzz", got)
+	}
+}
+
+// The settings page is split into tabs, each showing its own cards.
+func TestSettingsTabs(t *testing.T) {
+	s, _ := testSettings(t)
+	th := NewTheme()
+	var r input.Router
+	var ops op.Ops
+	frame := func() {
+		ops.Reset()
+		s.Layout(layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(700, 2000)), Now: time.Now()}, th)
+		r.Frame(&ops)
+	}
+	shown := func(label string) (image.Point, bool) {
+		for _, n := range r.AppendSemantics(nil) {
+			if n.Desc.Label == label {
+				return n.Desc.Bounds.Min.Add(image.Pt(5, 5)), true
+			}
+		}
+		return image.Point{}, false
+	}
+	frame()
+	for _, c := range []struct{ tab, has, hasNot string }{
+		{"Extraction", "Auto extraction rule", "Explorer context menu"},
+		{"Password book", "Maximum simultaneous attempts", "Continuous extraction"},
+		{"General", "Explorer context menu", "Maximum simultaneous attempts"},
+	} {
+		p, ok := shown(T(c.tab))
+		if !ok {
+			t.Fatalf("no tab %q", c.tab)
+		}
+		pos := f32.Pt(float32(p.X), float32(p.Y))
+		r.Queue(
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos},
+		)
+		frame()
+		frame()
+		if _, ok := shown(T(c.has)); !ok {
+			t.Errorf("tab %q: no %q", c.tab, c.has)
+		}
+		if _, ok := shown(T(c.hasNot)); ok {
+			t.Errorf("tab %q shows %q", c.tab, c.hasNot)
+		}
 	}
 }
 
