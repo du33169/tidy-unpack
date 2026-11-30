@@ -5,8 +5,10 @@
 //  2. the content is classified (single file / single dir / nested / multiple);
 //  3. the configured action (or the user's choice) decides which wrapper
 //     levels are kept;
-//  4. results are moved into place, resolving name conflicts;
-//  5. optionally the original archive (all volumes) goes to the recycle bin.
+//  4. results are moved into place, resolving name conflicts; replacing or
+//     removing a volume of the archive itself is always asked (placer);
+//  5. optionally the original archive (all volumes) goes to the recycle bin,
+//     each volume only if it is still the file seen before extraction.
 //
 // Continuous extraction is not part of a run: when the result is a single
 // archive placed directly in the destination, Result.Next names it and the
@@ -33,6 +35,9 @@ import (
 
 // ErrCanceled is returned when the user cancels a prompt.
 var ErrCanceled = errors.New("canceled")
+
+// recycle moves paths to the recycle bin; tests replace it.
+var recycle = winx.Recycle
 
 // LayoutRequest is shown to the user when the action is "ask".
 type LayoutRequest struct {
@@ -61,7 +66,18 @@ type Prompter interface {
 	// Password asks for a password; save reports whether the user wants it
 	// added to the password book once it works.
 	Password(req PasswordRequest) (password string, save bool, ok bool)
-	Conflict(target string) (choice config.Conflict, applyToAll bool, ok bool)
+	Conflict(req ConflictRequest) (choice config.Conflict, applyToAll bool, ok bool)
+}
+
+// ConflictRequest is shown to the user when a destination already exists.
+type ConflictRequest struct {
+	Target   string // the existing item
+	RenameTo string // where the new item goes when the answer is rename
+	// Source, when set, is the volume of the archive being extracted that is
+	// Target or lies inside it: the answer decides about the archive itself.
+	// It is asked whatever the conflict setting; only rename, replace and skip
+	// apply, and "apply to all" is ignored.
+	Source string
 }
 
 // Reporter receives progress. pct < 0 means indeterminate.
@@ -121,6 +137,11 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 		dest = filepath.Dir(set.First)
 	}
 	name := archive.BaseName(set.First)
+	// identities of the volumes, so that only these very files are deleted
+	ids := make([]os.FileInfo, len(set.Volumes))
+	for i, v := range set.Volumes {
+		ids[i], _ = fileID(v) // nil: unknown, never deleted
+	}
 
 	staging, err := os.MkdirTemp(dest, "."+appinfo.ID+"-")
 	if err != nil {
@@ -194,8 +215,10 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 	if err != nil {
 		return res, err
 	}
+	pl := &placer{r: r, volumes: set.Volumes}
 	for _, e := range tops {
-		out, err := r.place(filepath.Join(outDir, e.Name()), filepath.Join(dest, e.Name()))
+		out, err := pl.place(filepath.Join(outDir, e.Name()), filepath.Join(dest, e.Name()))
+		res.Deleted = res.Deleted || len(pl.recycled) > 0
 		if err != nil {
 			return res, err
 		}
@@ -204,13 +227,30 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 		}
 	}
 
-	// 5. delete the original archive
-	if deleteOrig {
+	// 5. delete the original archive, unless the user kept it over new content
+	if deleteOrig && !pl.kept {
 		report(i18n.T("Deleting the original archive"), -1)
-		if err := winx.Recycle(set.Volumes...); err != nil {
+		var del, changed []string
+		for i, v := range set.Volumes {
+			if slices.Contains(pl.recycled, v) {
+				continue
+			}
+			switch err := unchanged(v, ids[i]); {
+			case errors.Is(err, os.ErrNotExist):
+			case err != nil:
+				changed = append(changed, filepath.Base(v))
+			default:
+				del = append(del, v)
+			}
+		}
+		if err := recycle(del...); err != nil {
 			return res, fmt.Errorf("%s: %w", i18n.T("Extracted, but deleting the original failed"), err)
 		}
-		res.Deleted = true
+		res.Deleted = res.Deleted || len(del) > 0
+		if len(changed) > 0 {
+			return res, errors.New(i18n.T("Extracted, but the original archive was changed meanwhile and was not deleted: {{.Files}}",
+				"Files", strings.Join(changed, ", ")))
+		}
 	}
 	cont := cfg.Behavior.ExtractNestedArchives
 	if plan.Continue != nil {
@@ -367,74 +407,219 @@ func (r *Runner) savePassword(pw string) {
 	}
 }
 
-// place moves src to dst, resolving conflicts. Returns the final path.
-func (r *Runner) place(src, dst string) (string, error) {
+// placer moves the results of one run into place. It protects the volumes
+// of the archive being extracted: nothing replaces or removes one of them
+// (or a folder holding one) without asking the user.
+type placer struct {
+	r        *Runner
+	volumes  []string // the archive being extracted
+	recycled []string // volumes the user replaced with new content
+	kept     bool     // the user kept a volume over new content: keep the archive
+}
+
+// place moves src to dst, resolving conflicts. It returns the final path, or
+// "" when nothing was placed because the existing item was kept.
+func (p *placer) place(src, dst string) (string, error) {
 	if !fsutil.Exists(dst) {
 		return dst, os.Rename(src, dst)
 	}
-	mode := r.opt.Config.Behavior.OnConflict
-	if r.sticky != "" {
-		mode = r.sticky
+	if v := p.source(dst, false); v != "" {
+		return p.askSource(src, dst, v)
 	}
+	mode := p.r.opt.Config.Behavior.OnConflict
+	if p.r.sticky != "" {
+		mode = p.r.sticky
+	}
+	renameTo := ""
 	if mode == config.ConflictAsk {
-		choice, all, ok := r.opt.Prompter.Conflict(dst)
+		renameTo = uniqueName(dst)
+		choice, all, ok := p.r.opt.Prompter.Conflict(ConflictRequest{Target: dst, RenameTo: renameTo})
 		if !ok {
 			return "", ErrCanceled
 		}
 		if all {
-			r.sticky = choice
+			p.r.sticky = choice
 		}
 		mode = choice
 	}
 	switch mode {
-	case config.ConflictOverwrite:
-		return dst, merge(src, dst, true)
-	case config.ConflictSkip:
-		return dst, merge(src, dst, false)
-	case config.ConflictReplace:
-		if err := winx.Recycle(dst); err != nil {
-			return "", fmt.Errorf("%s: %w", i18n.T("Cannot delete the old {{.Path}}", "Path", dst), err)
+	case config.ConflictOverwrite, config.ConflictSkip:
+		moved, err := p.merge(src, dst, mode == config.ConflictOverwrite)
+		if err != nil || !moved {
+			return "", err
 		}
-		return dst, os.Rename(src, dst)
+		return dst, nil
+	case config.ConflictReplace:
+		if v := p.source(dst, true); v != "" {
+			return p.askSource(src, dst, v)
+		}
+		return dst, p.replace(src, dst)
 	default: // rename
-		u := uniqueName(dst)
-		return u, os.Rename(src, u)
+		return renameNew(src, dst, renameTo)
 	}
 }
 
+// renameNew moves src next to the existing dst under a free name: shown,
+// the name the user was shown, while it is still free.
+func renameNew(src, dst, shown string) (string, error) {
+	u := shown
+	if u == "" || fsutil.Exists(u) {
+		u = uniqueName(dst)
+	}
+	return u, os.Rename(src, u)
+}
+
 // merge moves src into dst. Directories are merged recursively; for files
-// overwrite decides whether the existing one is replaced or kept.
-func merge(src, dst string, overwrite bool) error {
+// overwrite decides whether the existing one is replaced or kept. It reports
+// whether anything of src was moved.
+func (p *placer) merge(src, dst string, overwrite bool) (bool, error) {
 	si, err := os.Stat(src)
 	if err != nil {
-		return err
+		return false, err
 	}
 	di, err := os.Stat(dst)
 	if errors.Is(err, os.ErrNotExist) {
-		return os.Rename(src, dst)
+		return true, os.Rename(src, dst)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if si.IsDir() && di.IsDir() {
 		entries, err := os.ReadDir(src)
 		if err != nil {
-			return err
+			return false, err
 		}
+		moved := false
 		for _, e := range entries {
-			if err := merge(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name()), overwrite); err != nil {
-				return err
+			m, err := p.merge(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name()), overwrite)
+			moved = moved || m
+			if err != nil {
+				return moved, err
 			}
 		}
-		return nil
+		return moved, nil
+	}
+	// a volume itself is asked about even when skipping: keeping it and
+	// deleting the original afterwards would lose both
+	v := p.source(dst, false)
+	if v == "" && overwrite {
+		v = p.source(dst, true)
+	}
+	if v != "" {
+		out, err := p.askSource(src, dst, v)
+		return out != "", err
 	}
 	if !overwrite {
-		return nil // keep the existing one; src is discarded with staging
+		return false, nil // keep the existing one; src is discarded with staging
 	}
 	if err := os.RemoveAll(dst); err != nil {
+		return false, err
+	}
+	return true, os.Rename(src, dst)
+}
+
+// askSource resolves a conflict where dst is, or holds, volume v of the
+// archive being extracted: the user decides, whatever the settings.
+func (p *placer) askSource(src, dst, v string) (string, error) {
+	renameTo := uniqueName(dst)
+	choice, _, ok := p.r.opt.Prompter.Conflict(ConflictRequest{Target: dst, RenameTo: renameTo, Source: v})
+	if !ok {
+		return "", ErrCanceled
+	}
+	switch choice {
+	case config.ConflictReplace:
+		return dst, p.replace(src, dst)
+	case config.ConflictSkip:
+		if p.source(dst, false) != "" {
+			p.kept = true
+		}
+		return "", nil
+	default: // rename; overwrite and merging are not offered
+		return renameNew(src, dst, renameTo)
+	}
+}
+
+// replace moves dst to the recycle bin, then src to dst.
+func (p *placer) replace(src, dst string) error {
+	gone := []string{}
+	for _, v := range p.volumes {
+		if within(v, dst) {
+			gone = append(gone, v)
+		}
+	}
+	if err := recycle(dst); err != nil {
+		return fmt.Errorf("%s: %w", i18n.T("Cannot delete the old {{.Path}}", "Path", dst), err)
+	}
+	p.recycled = append(p.recycled, gone...)
+	return os.Rename(src, dst)
+}
+
+// source returns the first volume that is dst or, with inside, also one
+// that lies inside the folder dst; "" if none.
+func (p *placer) source(dst string, inside bool) string {
+	for _, v := range p.volumes {
+		if inside && within(v, dst) || !inside && samePath(v, dst) {
+			return v
+		}
+	}
+	return ""
+}
+
+// samePath reports whether a and b name the same file: the same path
+// (ignoring case, as Windows does) or the same existing file.
+func samePath(a, b string) bool {
+	if strings.EqualFold(absPath(a), absPath(b)) {
+		return true
+	}
+	ai, err1 := os.Stat(a)
+	bi, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(ai, bi)
+}
+
+// within reports whether p is dir or lies inside it (ignoring case).
+func within(p, dir string) bool {
+	if samePath(p, dir) {
+		return true
+	}
+	p, dir = absPath(p), absPath(dir)
+	if !strings.HasSuffix(dir, string(filepath.Separator)) {
+		dir += string(filepath.Separator)
+	}
+	return len(p) > len(dir) && strings.EqualFold(p[:len(dir)], dir)
+}
+
+func absPath(p string) string {
+	if a, err := filepath.Abs(p); err == nil {
+		return a
+	}
+	return filepath.Clean(p)
+}
+
+// fileID returns the file information of p for os.SameFile. It is read
+// through an open handle: on Windows, os.Stat may defer reading the file ID
+// until os.SameFile, which would then see whatever file is at p by then.
+func fileID(p string) (os.FileInfo, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
+}
+
+var errChanged = errors.New("changed")
+
+// unchanged checks that the file at p is still was (fileID): the same file
+// with the same size and modification time.
+func unchanged(p string, was os.FileInfo) error {
+	now, err := fileID(p)
+	if err != nil {
 		return err
 	}
-	return os.Rename(src, dst)
+	if was == nil || !os.SameFile(was, now) || now.Size() != was.Size() || !now.ModTime().Equal(was.ModTime()) {
+		return errChanged
+	}
+	return nil
 }
 
 func uniqueName(p string) string {

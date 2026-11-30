@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -281,6 +282,8 @@ func (m *passwordModal) layout(gtx C, th *Theme) D {
 
 type conflictModal struct {
 	target string
+	rename string // where "rename" puts the new item
+	source string // the archive being extracted, at target or inside it
 	choice widget.Enum
 	all    widget.Bool
 	ok, no widget.Clickable
@@ -297,19 +300,30 @@ var conflictChoices = []struct {
 	c           config.Conflict
 	label, desc string
 }{
-	{config.ConflictRename, M("Rename the new one"), M("Keep the existing item; name the new one \"name (1)\"")},
+	{config.ConflictRename, M("Rename the new one"), M("Keep the existing item; name the new one \"{{.Name}}\"")},
 	{config.ConflictOverwrite, M("Merge and overwrite"), M("Merge into the existing folder; files with the same name are replaced")},
 	{config.ConflictSkip, M("Merge and skip"), M("Merge into the existing folder; existing files are kept")},
 	{config.ConflictReplace, M("Delete and replace"), M("Move the existing item to the Recycle Bin, then put the new one")},
 }
 
-func (h *modalHost) Conflict(target string) (config.Conflict, bool, bool) {
-	m := &conflictModal{target: target}
+// sourceChoices are offered when the existing item is (or holds) the archive
+// being extracted (engine.ConflictRequest.Source).
+var sourceChoices = []struct {
+	c           config.Conflict
+	label, desc string
+}{
+	{config.ConflictRename, M("Rename the new one"), M("Keep the archive; name the new one \"{{.Name}}\"")},
+	{config.ConflictReplace, M("Replace the archive"), M("Move the existing item, with the archive, to the Recycle Bin, then put the new one")},
+	{config.ConflictSkip, M("Skip the new one"), M("Keep the existing item; the archive is not deleted afterwards")},
+}
+
+func (h *modalHost) Conflict(req engine.ConflictRequest) (config.Conflict, bool, bool) {
+	m := &conflictModal{target: req.Target, rename: req.RenameTo, source: req.Source}
 	m.answer.init()
 	m.choice.Value = string(config.ConflictRename)
 	h.push(m)
 	r := m.wait()
-	return r.c, r.all, r.ok
+	return r.c, r.all && req.Source == "", r.ok
 }
 
 func (m *conflictModal) cancel() { m.send(conflictReply{}) }
@@ -325,15 +339,32 @@ func (m *conflictModal) layout(gtx C, th *Theme) D {
 	return dialogFrame(gtx, th, 480, T("Destination already exists"), filepath.Base(m.target)+"  ·  "+filepath.Dir(m.target),
 		func(gtx C) D {
 			children := []layout.FlexChild{}
-			for _, c := range conflictChoices {
+			choices := conflictChoices
+			if m.source != "" {
+				choices = sourceChoices
+				msg := T("This is the archive being extracted.")
+				if !strings.EqualFold(filepath.Clean(m.source), filepath.Clean(m.target)) {
+					msg = T("This folder holds the archive being extracted: {{.Name}}", "Name", filepath.Base(m.source))
+				}
+				children = append(children, layout.Rigid(func(gtx C) D {
+					return row(gtx,
+						layout.Rigid(func(gtx C) D { return icon(gtx, icErr, colWarn, 16) }),
+						hgap(6),
+						layout.Flexed(1, th.Text(13, colWarn, msg).Layout),
+					)
+				}), vgap(8))
+			}
+			for _, c := range choices {
 				c := c
 				children = append(children, layout.Rigid(func(gtx C) D {
-					return th.Radio(gtx, &m.choice, string(c.c), T(c.label), T(c.desc))
+					return th.Radio(gtx, &m.choice, string(c.c), T(c.label), T(c.desc, "Name", filepath.Base(m.rename)))
 				}))
 			}
-			children = append(children, vgap(10), layout.Rigid(func(gtx C) D {
-				return th.Checkbox(gtx, &m.all, T("Do the same for the remaining conflicts"))
-			}))
+			if m.source == "" {
+				children = append(children, vgap(10), layout.Rigid(func(gtx C) D {
+					return th.Checkbox(gtx, &m.all, T("Do the same for the remaining conflicts"))
+				}))
+			}
 			return col(gtx, children...)
 		},
 		layout.Rigid(func(gtx C) D { return th.Button(gtx, &m.no, btnSecondary, T("Cancel extraction")) }),
