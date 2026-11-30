@@ -297,9 +297,10 @@ func TestRunEndToEnd(t *testing.T) {
 		mk(t, out, "A/old.txt") // pre-existing target
 		cfg := config.Default()
 		cfg.Integration.SevenZipPath = det.Path
-		cfg.Behavior.OnConflict = config.ConflictRename
 		cfg.Behavior.DeleteArchiveAfterExtract = false
-		r := NewRunner(Options{Config: cfg, Rule: config.RuleDefault, Prompter: noPrompt{}})
+		var asked []ConflictRequest
+		r := NewRunner(Options{Config: cfg, Rule: config.RuleDefault,
+			Prompter: conflictPrompt{mode: config.ConflictRename, asked: &asked}})
 		res, err := r.Run(context.Background(), archive.Resolve([]string{gz})[0], nil)
 		if err != nil {
 			t.Fatal(err)

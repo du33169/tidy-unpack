@@ -67,21 +67,30 @@ func readFile(t *testing.T, p string) string {
 	return string(b)
 }
 
-// conflictPrompt answers every conflict question with answer and records them.
+// conflictPrompt answers conflict questions and records them: ordinary ones
+// with mode (and "apply to all" = all), those about the archive itself with
+// answer.
 type conflictPrompt struct {
 	noPrompt
+	mode   config.Conflict
+	all    bool
 	answer config.Conflict
-	asked  *[]ConflictRequest
+	asked  *[]ConflictRequest // ordinary questions
+	source *[]ConflictRequest // questions about the archive
 }
 
 func (p conflictPrompt) Conflict(req ConflictRequest) (config.Conflict, bool, bool) {
+	if req.Source != "" {
+		*p.source = append(*p.source, req)
+		return p.answer, true, true // "apply to all" must not stick for the archive
+	}
 	*p.asked = append(*p.asked, req)
-	return p.answer, true, true // "apply to all" must not stick for the archive
+	return p.mode, p.all, true
 }
 
 // Placing a result over the archive being extracted (or over a folder that
-// holds it) must ask, whatever the conflict setting, and deleting the
-// original afterwards must not remove the extracted content.
+// holds it) must ask, even after "apply to all", and deleting the original
+// afterwards must not remove the extracted content.
 func TestSourceConflict(t *testing.T) {
 	det, ok := sevenzip.Detect()
 	if !ok {
@@ -89,7 +98,7 @@ func TestSourceConflict(t *testing.T) {
 	}
 	cases := []struct {
 		name     string
-		mode     config.Conflict   // configured conflict handling
+		mode     config.Conflict   // answer to ordinary conflicts, for all of them
 		answer   config.Conflict   // the user's answer for the source
 		source   string            // the archive, relative to dest
 		content  map[string]string // its content
@@ -134,13 +143,12 @@ func TestSourceConflict(t *testing.T) {
 
 			cfg := config.Default()
 			cfg.Integration.SevenZipPath = det.Path
-			cfg.Behavior.OnConflict = c.mode
 			cfg.Behavior.DeleteArchiveAfterExtract = true
 			cfg.Behavior.ExtractNestedArchives = false
 			cfg.Rule.PerType.SingleFile = config.ActHere
-			var asked []ConflictRequest
+			var ordinary, asked []ConflictRequest
 			r := NewRunner(Options{Config: cfg, Rule: c.rule, DestDir: out,
-				Prompter: conflictPrompt{answer: c.answer, asked: &asked}})
+				Prompter: conflictPrompt{mode: c.mode, all: true, answer: c.answer, asked: &ordinary, source: &asked}})
 			res, err := r.Run(context.Background(), archive.Resolve([]string{arc})[0], nil)
 			if err != nil {
 				t.Fatal(err)
@@ -169,7 +177,7 @@ func TestSourceConflict(t *testing.T) {
 					}
 				}
 			}
-			if r.sticky != "" {
+			if r.sticky != "" && r.sticky != c.mode {
 				t.Errorf("the answer about the source stuck: %q", r.sticky)
 			}
 		})
@@ -257,10 +265,11 @@ func TestSkippedOutputNotNext(t *testing.T) {
 
 			cfg := config.Default()
 			cfg.Integration.SevenZipPath = det.Path
-			cfg.Behavior.OnConflict = c.mode
 			cfg.Behavior.ExtractNestedArchives = true
 			cfg.Rule.PerType.SingleFile = config.ActHere
-			r := NewRunner(Options{Config: cfg, Rule: config.RulePerType, Prompter: noPrompt{}})
+			var asked []ConflictRequest
+			r := NewRunner(Options{Config: cfg, Rule: config.RulePerType,
+				Prompter: conflictPrompt{mode: c.mode, asked: &asked}})
 			res, err := r.Run(context.Background(), archive.Resolve([]string{outer})[0], nil)
 			if err != nil {
 				t.Fatal(err)
@@ -279,5 +288,46 @@ func TestSkippedOutputNotNext(t *testing.T) {
 				t.Errorf("inner.zip = %q, want %q", got, c.content)
 			}
 		})
+	}
+}
+
+// Every conflict is asked, until the user answers with "apply to all": the
+// rest of the batch (the same Runner) then follows that answer.
+func TestConflictAlwaysAsked(t *testing.T) {
+	det, ok := sevenzip.Detect()
+	if !ok {
+		t.Skip("7-Zip not installed")
+	}
+	for _, all := range []bool{false, true} {
+		stubRecycle(t)
+		out := t.TempDir()
+		writeFiles(t, out, map[string]string{"a.txt": "old", "b.txt": "old", "c.txt": "old"})
+		arc1 := filepath.Join(t.TempDir(), "one.7z")
+		packFiles(t, det.Path, arc1, map[string]string{"a.txt": "new", "b.txt": "new"})
+		arc2 := filepath.Join(t.TempDir(), "two.7z")
+		packFiles(t, det.Path, arc2, map[string]string{"c.txt": "new"})
+
+		cfg := config.Default()
+		cfg.Integration.SevenZipPath = det.Path
+		var asked []ConflictRequest
+		r := NewRunner(Options{Config: cfg, Rule: config.RuleHere, DestDir: out,
+			Prompter: conflictPrompt{mode: config.ConflictSkip, all: all, asked: &asked}})
+		for _, arc := range []string{arc1, arc2} {
+			if _, err := r.Run(context.Background(), archive.Resolve([]string{arc})[0], nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := 3
+		if all {
+			want = 1
+		}
+		if len(asked) != want {
+			t.Errorf("all=%v: asked %d times, want %d", all, len(asked), want)
+		}
+		for _, n := range []string{"a.txt", "b.txt", "c.txt"} {
+			if got := readFile(t, filepath.Join(out, n)); got != "old" {
+				t.Errorf("all=%v: %s = %q, want the kept old one", all, n, got)
+			}
+		}
 	}
 }

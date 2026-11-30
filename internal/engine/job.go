@@ -75,8 +75,8 @@ type ConflictRequest struct {
 	RenameTo string // where the new item goes when the answer is rename
 	// Source, when set, is the volume of the archive being extracted that is
 	// Target or lies inside it: the answer decides about the archive itself.
-	// It is asked whatever the conflict setting; only rename, replace and skip
-	// apply, and "apply to all" is ignored.
+	// It is asked even after an "apply to all" answer, which it does not
+	// set; only rename, replace and skip apply.
 	Source string
 }
 
@@ -426,12 +426,10 @@ func (p *placer) place(src, dst string) (string, error) {
 	if v := p.source(dst, false); v != "" {
 		return p.askSource(src, dst, v)
 	}
-	mode := p.r.opt.Config.Behavior.OnConflict
-	if p.r.sticky != "" {
-		mode = p.r.sticky
-	}
+	// always asked, unless the user chose "apply to all" earlier in the batch
+	mode := p.r.sticky
 	renameTo := ""
-	if mode == config.ConflictAsk {
+	if mode == "" {
 		renameTo = uniqueName(dst)
 		choice, all, ok := p.r.opt.Prompter.Conflict(ConflictRequest{Target: dst, RenameTo: renameTo})
 		if !ok {
@@ -519,7 +517,7 @@ func (p *placer) merge(src, dst string, overwrite bool) (bool, error) {
 }
 
 // askSource resolves a conflict where dst is, or holds, volume v of the
-// archive being extracted: the user decides, whatever the settings.
+// archive being extracted: the user decides, even after "apply to all".
 func (p *placer) askSource(src, dst, v string) (string, error) {
 	renameTo := uniqueName(dst)
 	choice, _, ok := p.r.opt.Prompter.Conflict(ConflictRequest{Target: dst, RenameTo: renameTo, Source: v})

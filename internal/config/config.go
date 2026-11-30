@@ -53,19 +53,16 @@ const (
 	ActAsk        Action = "ask"         // ask the user
 )
 
-// Conflict says what to do when the destination already exists.
+// Conflict is the user's answer when the destination already exists. It is
+// not a setting: conflicts are always asked.
 type Conflict string
 
 const (
-	ConflictAsk       Conflict = "ask"       // ask the user
 	ConflictRename    Conflict = "rename"    // "name (1)"
 	ConflictOverwrite Conflict = "overwrite" // merge, replace files
 	ConflictSkip      Conflict = "skip"      // merge, keep existing files
 	ConflictReplace   Conflict = "replace"   // recycle the old one, then move
 )
-
-// Conflicts lists every valid Conflict.
-var Conflicts = []Conflict{ConflictAsk, ConflictRename, ConflictOverwrite, ConflictSkip, ConflictReplace}
 
 // Shape is the classification of an archive's content.
 type Shape int
@@ -231,8 +228,7 @@ type BehaviorSettings struct {
 	// single archive (archive.NestedExtensions) put directly in the
 	// destination, a new complete run is started on it, e.g.
 	// x.tar.gz → x.tar → content.
-	ExtractNestedArchives bool     `json:"extractNestedArchives"`
-	OnConflict            Conflict `json:"onConflict"`
+	ExtractNestedArchives bool `json:"extractNestedArchives"`
 }
 
 // RuleSettings is the auto extraction rule and its per-shape actions.
@@ -289,7 +285,6 @@ func Default() *Config {
 		Version: Version,
 		Behavior: BehaviorSettings{
 			ExtractNestedArchives: true,
-			OnConflict:            ConflictAsk,
 		},
 		Rule: RuleSettings{
 			Global: RuleDefault,
@@ -451,7 +446,6 @@ func (c *Config) normalize() {
 	d := Default()
 	c.Version = Version
 	c.Rule.Global = oneOf(c.Rule.Global, d.Rule.Global, Rules)
-	c.Behavior.OnConflict = oneOf(c.Behavior.OnConflict, d.Behavior.OnConflict, Conflicts)
 	if !slices.ContainsFunc(i18n.Languages, func(l i18n.Language) bool { return l.Code == c.UI.Language }) {
 		c.UI.Language = "" // follow the system
 	}

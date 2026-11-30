@@ -26,7 +26,6 @@ type settings struct {
 	rule           widget.Enum
 	shapes         [4]widget.Enum
 	shown          [4]widget.Enum // read-only display of the effective action
-	conflict       widget.Enum
 	del            widget.Bool
 	nested         widget.Bool
 	menu           widget.Bool
@@ -78,19 +77,6 @@ func shapeDesc(shape config.Shape, a config.Action) string {
 	return withExample(T(d), config.ActionResult(shape, a))
 }
 
-func conflictDesc(v string) string {
-	for _, c := range conflictSettingChoices {
-		if string(c.c) == v {
-			ex := ""
-			if c.example != "" {
-				ex = T(c.example)
-			}
-			return withExample(T(c.desc), ex)
-		}
-	}
-	return ""
-}
-
 var shapeInfo = []struct {
 	s     config.Shape
 	title string
@@ -110,21 +96,6 @@ var bookModeChoices = []struct {
 	{config.PasswordManual, M("Choose from a list"),
 		M("Password fields get a drop-down list of the saved passwords; nothing is tried by itself.")},
 	{config.PasswordOff, M("Off"), M("The saved passwords are kept but not used.")},
-}
-
-var conflictSettingChoices = []struct {
-	c                    config.Conflict
-	label, desc, example string
-}{
-	{config.ConflictAsk, M("Ask every time"), M("Let me choose on each conflict"), ""},
-	{config.ConflictRename, M("Rename the new one"), M("Keep the existing item; name the new one \"name (1)\""),
-		M("x exists → the new content goes to x (1)")},
-	{config.ConflictOverwrite, M("Merge and overwrite"), M("Merge into the existing folder; files with the same name are replaced"),
-		M("x/a.txt exists → replaced by the new a.txt; other files in x are kept")},
-	{config.ConflictSkip, M("Merge and skip"), M("Merge into the existing folder; existing files are kept"),
-		M("x/a.txt exists → the old one is kept; the other new files are added to x")},
-	{config.ConflictReplace, M("Delete and replace"), M("Move the existing item to the Recycle Bin, then put the new one"),
-		M("x exists → the old x goes to the Recycle Bin and the new x takes its place")},
 }
 
 func newSettings(st *state) *settings {
@@ -151,7 +122,6 @@ func (s *settings) load() {
 	for i, si := range shapeInfo {
 		s.shapes[i].Value = string(*c.ShapeAction(si.s))
 	}
-	s.conflict.Value = string(c.Behavior.OnConflict)
 	s.del.Value = c.Behavior.DeleteArchiveAfterExtract
 	s.nested.Value = c.Behavior.ExtractNestedArchives
 	s.passwords.SetText(strings.Join(c.PasswordBook.Passwords, "\n"))
@@ -271,10 +241,6 @@ func (s *settings) update(gtx C) {
 			*c.ShapeAction(si.s) = config.Action(s.shapes[i].Value)
 			changed = true
 		}
-	}
-	if s.conflict.Update(gtx) {
-		c.Behavior.OnConflict = config.Conflict(s.conflict.Value)
-		changed = true
 	}
 	if s.del.Update(gtx) {
 		c.Behavior.DeleteArchiveAfterExtract = s.del.Value
@@ -494,17 +460,10 @@ func (s *settings) extractionCard(gtx C, th *Theme, custom bool) D {
 	})
 }
 
-// behaviorCard: destination conflicts and deleting the original archive.
+// behaviorCard: deleting the original archive and continuous extraction.
+// Destination conflicts are always asked (see the conflict dialog).
 func (s *settings) behaviorCard(gtx C, th *Theme) D {
 	return cardSections(gtx, th, T("Behavior"),
-		func(gtx C) D {
-			segs := make([]segment, len(conflictSettingChoices))
-			for i, c := range conflictSettingChoices {
-				segs[i] = segment{string(c.c), T(c.label)}
-			}
-			return th.SegmentedRow(gtx, th.Subheading(T("When the destination exists")).Layout,
-				&s.conflict, segs, conflictDesc(s.conflict.Value))
-		},
 		func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx C) D {

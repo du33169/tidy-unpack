@@ -31,8 +31,7 @@ func TestSaveLoadNestedLayout(t *testing.T) {
   },
   "behavior": {
     "deleteArchiveAfterExtract": false,
-    "extractNestedArchives": true,
-    "onConflict": "ask"
+    "extractNestedArchives": true
   },
   "rule": {
     "global": "default",
@@ -171,7 +170,7 @@ func TestSaveAndUpdateBetweenInstances(t *testing.T) {
 	if got := task.PasswordBook.Passwords; !slices.Equal(got, []string{"a", "b", "c"}) {
 		t.Errorf("task window's own passwords %q", got)
 	}
-	main.Behavior.OnConflict = ConflictRename
+	main.Behavior.DeleteArchiveAfterExtract = true
 	if err := main.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -183,9 +182,9 @@ func TestSaveAndUpdateBetweenInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Rule.Global != RuleHere || d.Behavior.OnConflict != ConflictRename ||
+	if d.Rule.Global != RuleHere || !d.Behavior.DeleteArchiveAfterExtract ||
 		!slices.Equal(d.PasswordBook.Passwords, []string{"b", "c"}) {
-		t.Errorf("file: rule %q, conflict %q, passwords %q", d.Rule.Global, d.Behavior.OnConflict, d.PasswordBook.Passwords)
+		t.Errorf("file: rule %q, delete %v, passwords %q", d.Rule.Global, d.Behavior.DeleteArchiveAfterExtract, d.PasswordBook.Passwords)
 	}
 	if tmp, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(tmp) > 0 {
 		t.Errorf("temporary files left: %q", tmp)
