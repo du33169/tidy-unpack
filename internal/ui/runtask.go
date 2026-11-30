@@ -83,7 +83,8 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 	}()
 	var wiz *wizard
 	if needsWizard(st) {
-		wiz = newWizard(st, func() { wiz = nil; start() })
+		// the wizard drew itself in the frame it finished in: draw what follows
+		wiz = newWizard(st, func() { wiz = nil; start(); st.invalidate() })
 	} else {
 		start()
 	}
@@ -92,6 +93,9 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 		if wiz != nil {
 			wiz.Layout(gtx, th)
 			return
+		}
+		if plan != nil {
+			plan.update(gtx) // may extract, which closes the preview (plan = nil)
 		}
 		if plan != nil {
 			choosePage(gtx, th, plan)

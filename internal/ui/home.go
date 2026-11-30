@@ -86,6 +86,7 @@ func (h *home) update(gtx C) {
 
 func (h *home) Layout(gtx C, th *Theme) D {
 	h.update(gtx)
+	h.planner.update(gtx) // before planner.empty() is read below
 	pad := layout.Inset{Left: 28, Right: 28}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx C) D {

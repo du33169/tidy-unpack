@@ -102,7 +102,12 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 	m.st = newState(cfg, w)
 	m.host = &modalHost{inv: w.Invalidate, raise: raiser(w)}
 	m.tasks = newTasks(m.st, m.host)
-	m.home = newHome(m.st, m.tasks, func() { m.tab = 1 })
+	// called while the home page is drawn: the settings appear in the next frame
+	m.home = newHome(m.st, m.tasks, func() {
+		m.tab = 1
+		m.settings.load()
+		m.st.invalidate()
+	})
 	m.settings = newSettings(m.st)
 	m.about = newAbout(m.st, m.host)
 	m.about.upd.start(true)
@@ -113,6 +118,7 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 		m.wizard = newWizard(m.st, func() {
 			m.wizard = nil
 			m.settings.load()
+			m.st.invalidate() // the wizard drew itself in this frame
 		})
 	}
 	drops := make(chan []string, 8)

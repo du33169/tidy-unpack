@@ -630,8 +630,10 @@ func (p *planner) result(it *planItem) *engine.Node {
 
 // ---- layout ---------------------------------------------------------------
 
+// Layout draws the planner. Callers run update first: it may empty the
+// planner (extract, clear, last archive removed), and then the page shown
+// instead must be drawn in the same frame.
 func (p *planner) Layout(gtx C, th *Theme) D {
-	p.update(gtx)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx C) D { return p.fileList(gtx, th) }),
 		vgap(12),
