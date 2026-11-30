@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"testing"
 
 	"tidyunpack/internal/archive"
@@ -58,15 +59,16 @@ func TestInspectMatchesExtraction(t *testing.T) {
 			if got.Shape != c.shape {
 				t.Errorf("shape %v, want %v", got.Shape, c.shape)
 			}
-			var gotTree, wantTree []string
+			var gotTree []string
 			flatten(got.Root, "", &gotTree)
+			sort.Strings(gotTree)
+			wantTree := listTree(t, src)
 			want, err := Analyze(src)
 			if err != nil {
 				t.Fatal(err)
 			}
-			flatten(want.Root, "", &wantTree)
-			if !reflect.DeepEqual(gotTree, wantTree) || !reflect.DeepEqual(got.Chain, want.Chain) {
-				t.Errorf("listing %v chain %v\nextracted %v chain %v", gotTree, got.Chain, wantTree, want.Chain)
+			if !reflect.DeepEqual(gotTree, wantTree) || got.Shape != want.Shape || !reflect.DeepEqual(got.Chain, want.Chain) {
+				t.Errorf("listing %v %v chain %v\nextracted %v %v chain %v", gotTree, got.Shape, got.Chain, wantTree, want.Shape, want.Chain)
 			}
 		})
 	}

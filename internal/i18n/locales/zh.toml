@@ -157,6 +157,7 @@
 "Cannot create a temporary folder in {{.Dir}}" = "无法在 {{.Dir}} 创建临时文件夹"
 "Cannot delete the old {{.Path}}" = "无法删除旧的 {{.Path}}"
 "Extracted, but deleting the original failed" = "解压成功，但删除原始文件失败"
+"Part of the extracted content could not be organized" = "部分解压内容未能整理"
 "7z path is not set" = "未设置 7z 路径"
 "{{.Path}} is a folder" = "{{.Path}} 是一个文件夹"
 "Not a recognizable 7z executable" = "无法识别的 7z 程序"

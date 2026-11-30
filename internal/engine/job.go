@@ -187,6 +187,9 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 			return res, err
 		}
 	}
+	if err := removeChain(root, an.Chain); err != nil {
+		return res, err
+	}
 	tops, err := os.ReadDir(outDir)
 	if err != nil {
 		return res, err
@@ -216,6 +219,26 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 	res.Next = nextArchive(res.Outputs, dest, cont)
 	report(i18n.T("Done"), 100)
 	return res, nil
+}
+
+// removeChain removes the emptied wrapper folders of chain below root,
+// innermost first, and fails when anything else is left in root: that content
+// was not moved, and removing the staging folder would lose it.
+func removeChain(root string, chain []string) error {
+	left := errors.New(i18n.T("Part of the extracted content could not be organized"))
+	for i := len(chain); i > 0; i-- {
+		if err := os.Remove(filepath.Join(append([]string{root}, chain[:i]...)...)); err != nil {
+			return fmt.Errorf("%w: %w", left, err)
+		}
+	}
+	es, err := readUpTo(root, 1)
+	if err != nil {
+		return err
+	}
+	if len(es) > 0 {
+		return fmt.Errorf("%w: %s", left, es[0].Name())
+	}
+	return nil
 }
 
 // nextArchive returns the archive to extract next (see Result.Next): the

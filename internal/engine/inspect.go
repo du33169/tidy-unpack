@@ -41,7 +41,8 @@ func FindPassword(ctx context.Context, exe, archivePath string, l sevenzip.Listi
 	return sevenzip.FindPassword(ctx, exe, archivePath, l, book.Passwords, book.MaxConcurrency)
 }
 
-// FromEntries builds an Analysis from archive entries.
+// FromEntries builds an Analysis from archive entries. The content is
+// classified on the complete tree, then the tree is cut down for display.
 func FromEntries(entries []sevenzip.Entry) (Analysis, error) {
 	root := &Node{Dir: true}
 	dirs := map[string]*Node{"": root}
@@ -57,7 +58,6 @@ func FromEntries(entries []sevenzip.Entry) (Analysis, error) {
 		pn.Children = append(pn.Children, n)
 		return n
 	}
-	count := 0
 	for _, e := range entries {
 		p := strings.Trim(strings.ReplaceAll(e.Path, `\`, "/"), "/")
 		if p == "" || p == "." {
@@ -69,15 +69,15 @@ func FromEntries(entries []sevenzip.Entry) (Analysis, error) {
 		}
 		parent, name := split(p)
 		pn := get(parent)
-		if count >= maxNodes {
-			pn.Truncated = true // folders are kept, files beyond the budget are not
-			continue
-		}
-		count++
 		pn.Children = append(pn.Children, &Node{Name: name, Size: e.Size})
 	}
 	sortTree(root)
-	return classify(root)
+	a, err := classify(root)
+	if err != nil {
+		return a, err
+	}
+	prune(a, maxNodes)
+	return a, nil
 }
 
 func split(p string) (parent, name string) {

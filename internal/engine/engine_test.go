@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -54,6 +56,135 @@ func TestAnalyze(t *testing.T) {
 		if a.Shape != c.shape || !reflect.DeepEqual(a.Chain, c.chain) {
 			t.Errorf("%v: got %v %v, want %v %v", c.files, a.Shape, a.Chain, c.shape, c.chain)
 		}
+	}
+}
+
+// manyFiles returns n file names inside dir ("" = top level).
+func manyFiles(dir string, n int) []string {
+	names := make([]string, n)
+	for i := range names {
+		names[i] = fmt.Sprintf("%sf%05d", dir, i)
+	}
+	return names
+}
+
+// A large first folder must not hide its siblings: the content is several
+// entries, not a single folder whose wrapper could be dropped.
+func TestAnalyzeLargeContent(t *testing.T) {
+	cases := []struct {
+		name  string
+		files []string
+		shape config.Shape
+		chain []string
+	}{
+		{"big folder and file", append(manyFiles("A/", maxNodes), "important.txt"), config.ShapeMultiple, nil},
+		{"big folder and folder", append(manyFiles("A/", maxNodes), "B/x"), config.ShapeMultiple, nil},
+		{"wrapped", append(manyFiles("A/B/", maxNodes), "A/y"), config.ShapeSingleDir, []string{"A"}},
+		{"deep chain", manyFiles("A/B/C/", maxNodes+1), config.ShapeNested, []string{"A", "B", "C"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := t.TempDir()
+			mk(t, d, c.files...)
+			a, err := Analyze(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.Shape != c.shape || !reflect.DeepEqual(a.Chain, c.chain) {
+				t.Errorf("Analyze: got %v %v, want %v %v", a.Shape, a.Chain, c.shape, c.chain)
+			}
+			// the listing must agree, whatever the entry order
+			slices.Reverse(c.files)
+			var entries []sevenzip.Entry
+			for _, f := range c.files {
+				entries = append(entries, sevenzip.Entry{Path: f})
+			}
+			l, err := FromEntries(entries)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if l.Shape != c.shape || !reflect.DeepEqual(l.Chain, c.chain) {
+				t.Errorf("FromEntries: got %v %v, want %v %v", l.Shape, l.Chain, c.shape, c.chain)
+			}
+		})
+	}
+}
+
+func countNodes(n *Node) int {
+	c := len(n.Children)
+	for _, ch := range n.Children {
+		c += countNodes(ch)
+	}
+	return c
+}
+
+// The preview tree is cut level by level, keeping the chain and the
+// payload's entries in full.
+func TestFromEntriesPrune(t *testing.T) {
+	var entries []sevenzip.Entry
+	for _, f := range manyFiles("A/D/", maxNodes) {
+		entries = append(entries, sevenzip.Entry{Path: f})
+	}
+	for _, f := range manyFiles("A/", maxNodes+10) {
+		entries = append(entries, sevenzip.Entry{Path: f})
+	}
+	a, err := FromEntries(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(a.Chain, []string{"A"}) {
+		t.Fatalf("chain %v", a.Chain)
+	}
+	p := Payload(a)
+	if len(p.Children) != maxNodes+11 || p.Truncated {
+		t.Errorf("payload has %d entries (truncated %v), want all %d", len(p.Children), p.Truncated, maxNodes+11)
+	}
+	d := p.Children[0]
+	if d.Name != "D" || len(d.Children) != 0 || !d.Truncated {
+		t.Errorf("deep folder %s: %d entries, truncated %v", d.Name, len(d.Children), d.Truncated)
+	}
+
+	// shallow entries first; folders that lose entries are marked
+	entries = nil
+	for _, f := range append(manyFiles("A/", maxNodes), "B/x", "c.txt") {
+		entries = append(entries, sevenzip.Entry{Path: f})
+	}
+	a, err = FromEntries(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var top []string
+	for _, c := range a.Root.Children {
+		top = append(top, c.Name)
+	}
+	if !reflect.DeepEqual(top, []string{"A", "B", "c.txt"}) || a.Root.Truncated {
+		t.Errorf("top level %v (truncated %v)", top, a.Root.Truncated)
+	}
+	if n := countNodes(a.Root); n > maxNodes {
+		t.Errorf("%d nodes kept, want at most %d", n, maxNodes)
+	}
+	if !a.Root.Children[0].Truncated {
+		t.Errorf("A not marked truncated")
+	}
+}
+
+func TestRemoveChain(t *testing.T) {
+	d := t.TempDir()
+	mk(t, d, "A/B/")
+	if err := removeChain(d, []string{"A", "B"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := listTree(t, d); len(got) != 0 {
+		t.Errorf("left %v", got)
+	}
+
+	d = t.TempDir()
+	mk(t, d, "A/", "important.txt")
+	if err := removeChain(d, []string{"A"}); err == nil {
+		t.Error("content left behind was not reported")
+	}
+	if got := listTree(t, d); !reflect.DeepEqual(got, []string{"important.txt"}) {
+		t.Errorf("left %v", got)
 	}
 }
 
