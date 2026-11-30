@@ -532,6 +532,8 @@ func (p *planner) update(gtx C) {
 		}
 		if changed {
 			it.mode = matchMode(it.keep(), it.an, it.mode)
+			// the segmented control is drawn in this frame too
+			p.mode.Value = string(it.mode)
 		}
 		if p.applyAll.Clicked(gtx) {
 			for _, o := range p.items {

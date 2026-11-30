@@ -126,7 +126,7 @@ func (h *home) idle(gtx C, th *Theme) D {
 			return layout.Center.Layout(gtx, func(gtx C) D {
 				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(640))
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return h.dropZone(gtx, th, min(gtx.Constraints.Max.Y, gtx.Dp(300)))
+				return h.dropZone(gtx, th, min(gtx.Constraints.Max.Y, gtx.Dp(300)), ready)
 			})
 		})
 	}
@@ -135,7 +135,7 @@ func (h *home) idle(gtx C, th *Theme) D {
 			if !ready {
 				gtx = gtx.Disabled()
 			}
-			return h.dropZone(gtx, th, gtx.Dp(110))
+			return h.dropZone(gtx, th, gtx.Dp(110), ready)
 		},
 		func(gtx C) D {
 			return layout.Inset{Top: 6}.Layout(gtx, func(gtx C) D {
@@ -155,7 +155,9 @@ func (h *home) idle(gtx C, th *Theme) D {
 	})
 }
 
-func (h *home) dropZone(gtx C, th *Theme, height int) D {
+// dropZone draws the zone; ready is whether 7-Zip is usable. A disabled gtx
+// alone may just mean a dialog is shown above the page.
+func (h *home) dropZone(gtx C, th *Theme, height int, ready bool) D {
 	enabled := gtx.Enabled()
 	return h.drop.Layout(gtx, func(gtx C) D {
 		sz := image.Pt(gtx.Constraints.Max.X, height)
@@ -175,7 +177,7 @@ func (h *home) dropZone(gtx C, th *Theme, height int) D {
 		g := gtx
 		g.Constraints = layout.Exact(sz)
 		layout.Center.Layout(g, func(gtx C) D {
-			if !enabled {
+			if !ready {
 				return th.Muted(T("Set up 7-Zip first")).Layout(gtx)
 			}
 			title, sub := T("Drop archives here"), T("or click to browse · multiple files and split volumes supported")
