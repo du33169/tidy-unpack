@@ -96,6 +96,9 @@ type tasks struct {
 	// runs on the UI goroutine. nil: queue it right away.
 	onNext func(path string, prof *profile)
 	chain  map[string]int // archive path → continuous extraction depth
+	// following counts continuous extractions posted but not yet started
+	// by their callback; summary reports the queue busy meanwhile
+	following int
 
 	ctx    context.Context
 	stop   context.CancelFunc
@@ -210,23 +213,28 @@ func (t *tasks) work() {
 			t.mu.Unlock()
 			t.st.invalidate()
 		})
-		if err == nil && res.Next != "" {
-			// posted before the job is marked done, so a window that closes
-			// when everything is done sees the follow-up first
-			t.follow(j, res.Next)
-		}
-		t.mu.Lock()
-		switch {
-		case errors.Is(err, engine.ErrCanceled), errors.Is(err, context.Canceled):
-			j.status = jobCanceled
-		case err != nil:
-			j.status, j.err = jobFailed, err.Error()
-		default:
-			j.status, j.pct, j.outputs, j.deleted = jobDone, 100, res.Outputs, res.Deleted
-		}
-		t.mu.Unlock()
-		t.st.invalidate()
+		t.finish(j, res, err)
 	}
+	t.st.invalidate()
+}
+
+// finish records the outcome of job j and starts its continuous extraction.
+func (t *tasks) finish(j *job, res engine.Result, err error) {
+	if err == nil && res.Next != "" {
+		// counted before the job is marked done: summary never sees the job
+		// done without its follow-up (see following)
+		t.follow(j, res.Next)
+	}
+	t.mu.Lock()
+	switch {
+	case errors.Is(err, engine.ErrCanceled), errors.Is(err, context.Canceled):
+		j.status = jobCanceled
+	case err != nil:
+		j.status, j.err = jobFailed, err.Error()
+	default:
+		j.status, j.pct, j.outputs, j.deleted = jobDone, 100, res.Outputs, res.Deleted
+	}
+	t.mu.Unlock()
 	t.st.invalidate()
 }
 
@@ -240,6 +248,7 @@ func (t *tasks) follow(j *job, next string) {
 	depth := t.chain[j.set.First] + 1
 	if depth <= maxChain {
 		t.chain[next] = depth
+		t.following++
 	}
 	t.mu.Unlock()
 	if depth > maxChain {
@@ -252,6 +261,10 @@ func (t *tasks) follow(j *job, next string) {
 		} else {
 			t.Add([]string{next}, prof, "")
 		}
+		// the follow-up is queued (busy) or in the preview by now
+		t.mu.Lock()
+		t.following--
+		t.mu.Unlock()
 	})
 }
 
@@ -268,7 +281,8 @@ func (t *tasks) shutdown() {
 	}
 }
 
-// summary returns (finished, total, failed, busy).
+// summary returns (finished, total, failed, busy). busy includes continuous
+// extractions posted but not started yet.
 func (t *tasks) summary() (done, total, failed int, busy bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -280,7 +294,7 @@ func (t *tasks) summary() (done, total, failed int, busy bool) {
 			failed++
 		}
 	}
-	return done, len(t.jobs), failed, t.busy
+	return done, len(t.jobs), failed, t.busy || t.following > 0
 }
 
 func (t *tasks) clearFinished() {
