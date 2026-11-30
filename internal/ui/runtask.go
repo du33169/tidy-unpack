@@ -94,24 +94,33 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 			wiz.Layout(gtx, th)
 			return
 		}
-		if plan != nil {
-			plan.update(gtx) // may extract, which closes the preview (plan = nil)
-		}
-		if plan != nil {
-			choosePage(gtx, th, plan)
-			return
-		}
-		if close.Clicked(gtx) {
-			w.Perform(system.ActionClose)
-		}
-		done, total, failed, finished := t.progress(started)
-		// everything succeeded: close right away, no "All done" screen;
-		// the window stays open only when something failed
-		if finished && failed == 0 && total > 0 && !closing {
-			closing = true
-			go w.Perform(system.ActionClose)
-		}
+		// the preview is drawn under the dialogs too: jobs queued before it
+		// opened (continuous extraction) keep asking for passwords and
+		// conflicts meanwhile, and wait for the answer
 		host.Layout(gtx, th, func(gtx C) D {
+			if plan != nil {
+				// disabled while a dialog is shown, like the home page
+				plan.update(gtx) // may extract, which closes the preview (plan = nil)
+			}
+			if plan != nil && plan.empty() {
+				// every archive was removed: back to the progress, which
+				// is "Nothing to extract" when nothing else was queued
+				plan = nil
+				started = true
+			}
+			if plan != nil {
+				return choosePage(gtx, th, plan)
+			}
+			if close.Clicked(gtx) {
+				w.Perform(system.ActionClose)
+			}
+			done, total, failed, finished := t.progress(started)
+			// everything succeeded: close right away, no "All done" screen;
+			// the window stays open only when something failed
+			if finished && failed == 0 && total > 0 && !closing {
+				closing = true
+				go w.Perform(system.ActionClose)
+			}
 			return layout.UniformInset(22).Layout(gtx, func(gtx C) D {
 				title := T("Extracting {{.Current}} of {{.Total}}", "Current", min(done+1, total), "Total", total)
 				switch {
@@ -158,12 +167,7 @@ func choosePage(gtx C, th *Theme, plan *planner) D {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx C) D { return pageTitle(gtx, th, T("Choose how to extract")) }),
 			vgap(14),
-			layout.Flexed(1, func(gtx C) D {
-				if plan.empty() {
-					return layout.Center.Layout(gtx, th.Muted(T("Nothing to extract")).Layout)
-				}
-				return plan.Layout(gtx, th)
-			}),
+			layout.Flexed(1, func(gtx C) D { return plan.Layout(gtx, th) }), // never empty: RunTask closes it
 		)
 	})
 }
