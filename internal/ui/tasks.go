@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"time"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
@@ -267,16 +266,14 @@ func (t *tasks) follow(j *job, next string) {
 }
 
 // shutdown cancels running work (killing 7z), answers open dialogs with
-// "cancel" and waits a little for staging directories to be cleaned up.
+// "cancel" and waits until the worker has stopped. The wait has no time
+// limit: the process exits right after, and exiting while results are being
+// moved into place would leave them half there, half in the hidden staging
+// directory; staging directories are also cleaned up completely.
 func (t *tasks) shutdown() {
 	t.stop()
 	t.host.closeAll()
-	done := make(chan struct{})
-	go func() { t.worker.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-	}
+	t.worker.Wait()
 }
 
 // progress is summary for closing the task window: finished means every job

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -329,5 +330,58 @@ func TestConflictAlwaysAsked(t *testing.T) {
 				t.Errorf("all=%v: %s = %q, want the kept old one", all, n, got)
 			}
 		}
+	}
+}
+
+// cancelPrompt cancels the run when asked about a conflict, then answers
+// with mode, like closing the window while placing.
+type cancelPrompt struct {
+	noPrompt
+	cancel context.CancelFunc
+	mode   config.Conflict
+}
+
+func (p cancelPrompt) Conflict(ConflictRequest) (config.Conflict, bool, bool) {
+	p.cancel()
+	return p.mode, false, true
+}
+
+// Canceled while results are placed: placing is finished, but the original
+// archive is not deleted and the run reports the cancel.
+func TestCanceledWhilePlacingKeepsArchive(t *testing.T) {
+	det, ok := sevenzip.Detect()
+	if !ok {
+		t.Skip("7-Zip not installed")
+	}
+	recycled := stubRecycle(t)
+	out := t.TempDir()
+	writeFiles(t, out, map[string]string{"a.txt": "old"})
+	arc := filepath.Join(out, "arc.7z")
+	packFiles(t, det.Path, arc, map[string]string{"a.txt": "new"})
+
+	cfg := config.Default()
+	cfg.Integration.SevenZipPath = det.Path
+	cfg.Behavior.DeleteArchiveAfterExtract = true
+	cfg.Behavior.ExtractNestedArchives = true
+	cfg.Rule.PerType.SingleFile = config.ActHere
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := NewRunner(Options{Config: cfg, Rule: config.RulePerType,
+		Prompter: cancelPrompt{cancel: cancel, mode: config.ConflictOverwrite}})
+	res, err := r.Run(ctx, archive.Resolve([]string{arc})[0], nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if res.Deleted || len(*recycled) > 0 {
+		t.Errorf("deleted after cancel: Deleted=%v, recycled %v", res.Deleted, *recycled)
+	}
+	if res.Next != "" {
+		t.Errorf("Next = %q after cancel", res.Next)
+	}
+	if got := readFile(t, filepath.Join(out, "a.txt")); got != "new" {
+		t.Errorf("a.txt = %q, want the placed new one", got)
+	}
+	if got := listTree(t, out); !reflect.DeepEqual(got, []string{"a.txt", "arc.7z"}) {
+		t.Errorf("left: %v", got)
 	}
 }

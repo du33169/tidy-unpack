@@ -227,6 +227,13 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 		}
 	}
 
+	// canceled while placing (placing itself is not interrupted: stopping
+	// halfway would leave a partly old, partly new destination): keep what
+	// was placed, but never delete the original after a cancel
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
+
 	// 5. delete the original archive, unless the user kept it over new content
 	if deleteOrig && !pl.kept {
 		report(i18n.T("Deleting the original archive"), -1)
