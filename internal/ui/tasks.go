@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -27,10 +28,50 @@ const (
 	jobFailed
 )
 
+// profile is what one extraction task runs with: a snapshot of the settings
+// and the auto extraction rule, taken when the task starts (the command, or
+// the first archive added to an empty preview), and the task's batch options.
+// Continuous extraction keeps the profile of the task it comes from, so
+// changing the settings meanwhile only affects tasks started later. A profile
+// is used on the UI goroutine only; runners get their own clone of cfg.
+type profile struct {
+	cfg       *config.Config
+	rule      config.Rule
+	del, cont bool // delete the archive / continuous extraction
+}
+
+func newProfile(cfg *config.Config, rule config.Rule) *profile {
+	c := cfg.Clone()
+	return &profile{cfg: c, rule: rule,
+		del: c.Behavior.DeleteArchiveAfterExtract, cont: c.Behavior.ExtractNestedArchives}
+}
+
+// next is the profile of the continuous extraction after a job run with plan:
+// the same settings (shared, so passwords saved on the way are kept) and the
+// batch options the job ran with.
+func (p *profile) next(plan engine.Plan) *profile {
+	n := *p
+	if plan.DeleteOriginal != nil {
+		n.del = *plan.DeleteOriginal
+	}
+	if plan.Continue != nil {
+		n.cont = *plan.Continue
+	}
+	return &n
+}
+
+// addPassword keeps a password saved by the task for the rest of it.
+func (p *profile) addPassword(pw string) {
+	if b := &p.cfg.PasswordBook; pw != "" && !slices.Contains(b.Passwords, pw) {
+		b.Passwords = append(b.Passwords, pw)
+	}
+}
+
 type job struct {
 	set     archive.Set
 	dest    string
 	runner  *engine.Runner
+	prof    *profile
 	plan    engine.Plan
 	status  jobStatus
 	stage   string // already translated
@@ -51,9 +92,9 @@ type tasks struct {
 	list widget.List
 
 	// onNext starts continuous extraction of an archive a job left behind
-	// (engine.Result.Next) as a new, complete command under the global rule;
-	// it runs on the UI goroutine. nil: queue it right away.
-	onNext func(path string)
+	// (engine.Result.Next) under the profile of the task it comes from; it
+	// runs on the UI goroutine. nil: queue it right away.
+	onNext func(path string, prof *profile)
 	chain  map[string]int // archive path → continuous extraction depth
 
 	ctx    context.Context
@@ -68,34 +109,66 @@ func newTasks(st *state, host *modalHost) *tasks {
 	return t
 }
 
-// Add queues archives for extraction under the given rule. dest "" means
-// next to each archive.
-func (t *tasks) Add(paths []string, rule config.Rule, dest string) {
+// Add queues archives for extraction under prof, without a preview. dest ""
+// means next to each archive.
+func (t *tasks) Add(paths []string, prof *profile, dest string) {
 	var files []string
 	for _, p := range paths {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
 			files = append(files, p)
 		}
 	}
-	t.AddPlanned(archive.Resolve(files), nil, rule, dest)
+	sets := archive.Resolve(files)
+	plans := make([]engine.Plan, len(sets))
+	for i := range plans {
+		del, cont := prof.del, prof.cont
+		plans[i] = engine.Plan{DeleteOriginal: &del, Continue: &cont}
+	}
+	t.AddPlanned(sets, plans, prof, dest)
 }
 
-// AddPlanned queues archive sets with choices made in the planner (plans may
-// be nil).
-func (t *tasks) AddPlanned(sets []archive.Set, plans []engine.Plan, rule config.Rule, dest string) {
+// AddItems queues the planner's items, one batch per profile.
+func (t *tasks) AddItems(items []*planItem, dest string, opt batchOptions) {
+	sets, plans := jobsFor(items, opt)
+	var profs []*profile
+	for _, it := range items {
+		if !slices.Contains(profs, it.prof) {
+			profs = append(profs, it.prof)
+		}
+	}
+	for _, prof := range profs {
+		var s []archive.Set
+		var pl []engine.Plan
+		for i, it := range items {
+			if it.prof == prof {
+				s, pl = append(s, sets[i]), append(pl, plans[i])
+			}
+		}
+		t.AddPlanned(s, pl, prof, dest)
+	}
+}
+
+// AddPlanned queues archive sets under prof with choices made in the planner
+// (plans may be nil). UI goroutine.
+func (t *tasks) AddPlanned(sets []archive.Set, plans []engine.Plan, prof *profile, dest string) {
 	if len(sets) == 0 {
 		return
 	}
 	// One runner per batch: "apply to all" conflict answers stay in the batch.
-	r := engine.NewRunner(engine.Options{Config: t.st.cfg.Clone(), Rule: rule, DestDir: dest, Prompter: t.host,
-		SavePassword: func(pw string) { t.st.post(func() { t.st.addPassword(pw) }) }})
+	r := engine.NewRunner(engine.Options{Config: prof.cfg.Clone(), Rule: prof.rule, DestDir: dest, Prompter: t.host,
+		SavePassword: func(pw string) {
+			t.st.post(func() {
+				prof.addPassword(pw)
+				t.st.addPassword(pw)
+			})
+		}})
 	t.mu.Lock()
 	for i, s := range sets {
 		d := dest
 		if d == "" {
 			d = filepath.Dir(s.First)
 		}
-		j := &job{set: s, dest: d, runner: r}
+		j := &job{set: s, dest: d, runner: r, prof: prof}
 		if plans != nil {
 			j.plan = plans[i]
 		}
@@ -173,10 +246,11 @@ func (t *tasks) follow(j *job, next string) {
 		return
 	}
 	t.st.post(func() {
+		prof := j.prof.next(j.plan)
 		if t.onNext != nil {
-			t.onNext(next)
+			t.onNext(next, prof)
 		} else {
-			t.Add([]string{next}, t.st.cfg.Rule.Global, "")
+			t.Add([]string{next}, prof, "")
 		}
 	})
 }

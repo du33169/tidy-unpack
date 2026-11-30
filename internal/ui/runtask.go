@@ -43,35 +43,37 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 		w.Option(app.Title(appName), app.Size(600, 460), app.MinSize(480, 360))
 	}
 	w.Perform(system.ActionCenter)
-	// run is one complete extraction command under rule: the command line's
-	// for the given files, the global one for continuous extraction. With
-	// "ask" the preview is shown (again) first.
-	run := func(files []string, rule config.Rule) {
-		if !needsChoice(cfg, rule) {
+	// run extracts files under prof: the command's (its rule from the command
+	// line), kept by its continuous extraction. With "ask" the preview is
+	// shown (again) first.
+	run := func(files []string, prof *profile) {
+		if !needsChoice(prof.cfg, prof.rule) {
 			started = true
-			t.Add(files, rule, "")
+			t.Add(files, prof, "")
 			return
 		}
 		if plan != nil { // preview already open: just add the files
-			plan.Add(files)
+			plan.addWith(files, prof)
 			return
 		}
 		if !big { // the preview needs the larger window
 			big = true
 			w.Option(app.Size(880, 640), app.MinSize(640, 480))
 		}
-		plan = newPlanner(st, rule)
+		// the compact preview has no add button: every archive comes with
+		// its task's profile
+		plan = newPlanner(st, func() *profile { return newProfile(st.cfg, rule) })
 		plan.compact = true
 		plan.onExtract = func(items []*planItem, dest string, opt batchOptions) {
-			sets, plans := jobsFor(items, opt)
 			plan = nil
 			started = true
-			t.AddPlanned(sets, plans, rule, dest)
+			t.AddItems(items, dest, opt)
 		}
-		plan.Add(files)
+		plan.addWith(files, prof)
 	}
-	t.onNext = func(path string) { run([]string{path}, cfg.Rule.Global) }
-	start := func() { run(files, rule) }
+	t.onNext = func(path string, prof *profile) { run([]string{path}, prof) }
+	// the profile is taken at the start, after the wizard if it is shown
+	start := func() { run(files, newProfile(cfg, rule)) }
 	defer t.shutdown()
 	defer func() {
 		if plan != nil {

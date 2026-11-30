@@ -151,10 +151,11 @@ func TestAddPassword(t *testing.T) {
 // The planner's "save" choice goes into the plans of typed passwords only;
 // the engine saves them once the archive is extracted.
 func TestPlannerSavePassword(t *testing.T) {
-	saved := &planItem{password: "secret", typed: true}
+	prof := &profile{}
+	saved := &planItem{password: "secret", typed: true, prof: prof}
 	saved.in.save.Value = true
-	notSaved := &planItem{password: "typed", typed: true}
-	fromBook := &planItem{password: "book"}
+	notSaved := &planItem{password: "typed", typed: true, prof: prof}
+	fromBook := &planItem{password: "book", prof: prof}
 	fromBook.in.save.Value = true // left over: not typed
 	_, plans := jobsFor([]*planItem{saved, notSaved, fromBook}, batchOptions{})
 	for i, want := range []bool{true, false, false} {
@@ -273,7 +274,7 @@ func TestShotPlannerRows(t *testing.T) {
 	defer i18n.Set("")
 	i18n.Set("zh")
 	s, _ := testSettings(t)
-	p := newPlanner(s.st, config.RuleAsk)
+	p := newPlanner(s.st, func() *profile { return newProfile(s.st.cfg, config.RuleAsk) })
 	an := func(enc bool) *engine.Analysis {
 		a, err := engine.FromEntries([]sevenzip.Entry{{Path: "a.txt"}, {Path: "b.txt"}})
 		if err != nil {
@@ -295,7 +296,9 @@ func TestShotPlannerRows(t *testing.T) {
 	}
 	s.st.cfg.PasswordBook.Mode = config.PasswordAuto
 	s.st.cfg.PasswordBook.Passwords = []string{"abc", "密码123"}
+	prof := p.session()
 	for _, it := range p.items {
+		it.prof = prof
 		it.in.init()
 		// as planner.update does
 		if !it.tryingBook {

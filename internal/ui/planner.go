@@ -77,7 +77,8 @@ func modeLabel(m planMode, an *engine.Analysis) string {
 
 type planItem struct {
 	set  archive.Set
-	name string // archive base name = name of the archive-name folder
+	name string   // archive base name = name of the archive-name folder
+	prof *profile // the settings and rule of its task
 
 	cancel  context.CancelFunc // stops the listing or the password check
 	loading bool
@@ -162,11 +163,15 @@ func (it *planItem) setKeep(k engine.Keep) {
 }
 
 type planner struct {
-	st    *state
-	rule  config.Rule // decides the initial layout of new archives
-	items []*planItem
-	cur   int
-	dest  string // "" = next to each archive
+	st *state
+	// session makes the profile of the archives the user adds (picked or
+	// dropped): taken once, by the first of them, and kept until the preview
+	// is empty again. Continuous extraction adds archives with their own.
+	session func() *profile
+	added   *profile // nil until the user adds an archive to this preview
+	items   []*planItem
+	cur     int
+	dest    string // "" = next to each archive
 
 	mode     widget.Enum
 	del      widget.Bool
@@ -181,24 +186,34 @@ type planner struct {
 	compact   bool // hide the add / clear buttons (choose window)
 }
 
-func newPlanner(st *state, rule config.Rule) *planner {
-	p := &planner{st: st, rule: rule, busySlot: make(chan struct{}, 2)}
+func newPlanner(st *state, session func() *profile) *planner {
+	p := &planner{st: st, session: session, busySlot: make(chan struct{}, 2)}
 	p.files.Axis = layout.Vertical
-	p.del.Value = st.cfg.Behavior.DeleteArchiveAfterExtract
-	p.cont.Value = st.cfg.Behavior.ExtractNestedArchives
 	return p
 }
 
 // batchOptions are the planner's per-batch checkboxes.
 type batchOptions struct {
 	DeleteOriginal bool
-	Continue       bool
+	Continue       *bool // nil: the checkbox is hidden, each task's own setting
 }
 
 func (p *planner) empty() bool { return len(p.items) == 0 }
 
-// Add queues archives for preview (UI goroutine).
+// Add queues archives the user picked or dropped for preview (UI goroutine).
 func (p *planner) Add(paths []string) {
+	prof := p.added
+	if prof == nil {
+		prof = p.session()
+	}
+	if p.addWith(paths, prof) {
+		p.added = prof
+	}
+}
+
+// addWith queues archives for preview under prof and reports whether any was
+// added (UI goroutine).
+func (p *planner) addWith(paths []string, prof *profile) bool {
 	var files []string
 	for _, f := range paths {
 		if fsutil.IsFile(f) {
@@ -209,20 +224,22 @@ func (p *planner) Add(paths []string) {
 	for _, it := range p.items {
 		seen[strings.ToLower(it.set.First)] = true
 	}
-	if len(p.items) == 0 {
-		p.del.Value = p.st.cfg.Behavior.DeleteArchiveAfterExtract
-		p.cont.Value = p.st.cfg.Behavior.ExtractNestedArchives
-	}
+	added := false
 	for _, s := range archive.Resolve(files) {
 		if seen[strings.ToLower(s.First)] {
 			continue
 		}
 		seen[strings.ToLower(s.First)] = true
-		it := &planItem{set: s, name: archive.BaseName(s.First), src: newTreeView(), res: newTreeView()}
+		if len(p.items) == 0 { // the batch options start from the first task's
+			p.del.Value, p.cont.Value = prof.del, prof.cont
+		}
+		it := &planItem{set: s, name: archive.BaseName(s.First), prof: prof, src: newTreeView(), res: newTreeView()}
 		it.in.init()
 		p.items = append(p.items, it)
 		p.inspect(it)
+		added = true
 	}
+	return added
 }
 
 // restart cancels the item's running listing or password check and returns
@@ -241,7 +258,7 @@ func (it *planItem) restart() context.Context {
 func (p *planner) inspect(it *planItem) {
 	ctx := it.restart()
 	it.loading, it.err, it.locked = true, "", false
-	cfg, set, pw := p.st.cfg.Clone(), it.set, it.password
+	cfg, set, pw := it.prof.cfg.Clone(), it.set, it.password
 	exe := cfg.Integration.SevenZipPath
 	go func() {
 		inspect := func(pw string) (engine.Analysis, sevenzip.Listing, error) {
@@ -299,7 +316,7 @@ func (p *planner) inspected(it *planItem, an engine.Analysis, listing sevenzip.L
 	it.listing, it.pwErr = listing, ""
 	// readable names but encrypted content: look for the password in the
 	// book while the preview is shown
-	book := p.st.cfg.PasswordBook
+	book := it.prof.cfg.PasswordBook
 	if an.Encrypted && it.password == "" && book.AutoTry() && len(book.Passwords) > 0 && listing.Testable() {
 		p.check(it, book.Passwords, false)
 	}
@@ -314,7 +331,7 @@ func (p *planner) inspected(it *planItem, an engine.Analysis, listing sevenzip.L
 		it.level[n] = i + 1
 		it.src.expand(n)
 	}
-	act := p.st.cfg.Resolve(p.rule, an.Shape)
+	act := it.prof.cfg.Resolve(it.prof.rule, an.Shape)
 	if act == config.ActAsk {
 		act = config.DefaultAction(an.Shape)
 	}
@@ -332,8 +349,8 @@ func (p *planner) check(it *planItem, passwords []string, typed bool) {
 	if typed && it.checkErr { // checked again: drop the password taken unchecked
 		it.password, it.typed, it.unverified, it.checkErr = "", false, false, false
 	}
-	exe, set, listing := p.st.cfg.Integration.SevenZipPath, it.set, it.listing
-	n := p.st.cfg.PasswordBook.MaxConcurrency
+	exe, set, listing := it.prof.cfg.Integration.SevenZipPath, it.set, it.listing
+	n := it.prof.cfg.PasswordBook.MaxConcurrency
 	go func() {
 		found, err := sevenzip.FindPassword(ctx, exe, set.First, listing, passwords, n)
 		if ctx.Err() != nil {
@@ -387,6 +404,9 @@ func (p *planner) removeAt(i int) {
 	p.items = append(p.items[:i], p.items[i+1:]...)
 	if p.cur >= len(p.items) {
 		p.cur = max(0, len(p.items)-1)
+	}
+	if len(p.items) == 0 { // the next archive the user adds reads the settings again
+		p.added = nil
 	}
 }
 
@@ -471,11 +491,11 @@ func (p *planner) update(gtx C) {
 	if p.resetDest.Clicked(gtx) {
 		p.dest = ""
 	}
-	book := p.st.cfg.PasswordBook
 	for _, it := range p.items {
 		if !it.showField() {
 			continue
 		}
+		book := it.prof.cfg.PasswordBook
 		// offered once the automatic tries are over (the list then says
 		// they were tried)
 		var choices []string
@@ -530,11 +550,12 @@ func (p *planner) update(gtx C) {
 	}
 	if p.extract.Clicked(gtx) && p.canExtract() && p.onExtract != nil {
 		items := p.items
-		opt := batchOptions{DeleteOriginal: p.del.Value, Continue: p.st.cfg.Behavior.ExtractNestedArchives}
+		opt := batchOptions{DeleteOriginal: p.del.Value}
 		if p.anyContinues() { // the checkbox is shown: it decides
-			opt.Continue = p.cont.Value
+			cont := p.cont.Value
+			opt.Continue = &cont
 		}
-		p.items, p.cur = nil, 0
+		p.items, p.cur, p.added = nil, 0, nil
 		p.onExtract(items, p.dest, opt)
 	}
 }
@@ -732,7 +753,7 @@ func (p *planner) passwordLine(gtx C, th *Theme, it *planItem) D {
 						})
 					}),
 					layout.Rigid(func(gtx C) D {
-						if !p.st.cfg.PasswordBook.InUse() || it.tryingBook {
+						if !it.prof.cfg.PasswordBook.InUse() || it.tryingBook {
 							// while the book is tried the field is locked too
 							return D{}
 						}
@@ -1046,7 +1067,10 @@ func jobsFor(items []*planItem, opt batchOptions) ([]archive.Set, []engine.Plan)
 		if it.cancel != nil {
 			it.cancel()
 		}
-		del, cont := opt.DeleteOriginal, opt.Continue
+		del, cont := opt.DeleteOriginal, it.prof.cont
+		if opt.Continue != nil {
+			cont = *opt.Continue
+		}
 		sets[i] = it.set
 		// the engine saves only while the password book is in use
 		plans[i] = engine.Plan{DeleteOriginal: &del, Continue: &cont, Password: it.password,

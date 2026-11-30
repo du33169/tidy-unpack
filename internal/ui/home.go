@@ -27,27 +27,24 @@ type home struct {
 func newHome(st *state, t *tasks, onSettings func()) *home {
 	h := &home{st: st, tasks: t, onSettings: onSettings}
 	h.list.Axis = layout.Vertical
-	h.planner = newPlanner(st, st.cfg.Rule.Global)
-	h.planner.onExtract = func(items []*planItem, dest string, opt batchOptions) {
-		sets, plans := jobsFor(items, opt)
-		t.AddPlanned(sets, plans, st.cfg.Rule.Global, dest)
-	}
-	// continuous extraction is a new command under the global rule: with
-	// "ask" it goes to the preview, otherwise it is queued right away
-	t.onNext = func(path string) {
-		if needsChoice(st.cfg, st.cfg.Rule.Global) {
-			h.planner.rule = st.cfg.Rule.Global
-			h.planner.Add([]string{path})
+	// the settings are read when the first archive is added to the preview,
+	// not now: they may change before
+	h.planner = newPlanner(st, func() *profile { return newProfile(st.cfg, st.cfg.Rule.Global) })
+	h.planner.onExtract = t.AddItems
+	// continuous extraction keeps the settings of its task: with "ask" it
+	// goes to the preview, otherwise it is queued right away
+	t.onNext = func(path string, prof *profile) {
+		if needsChoice(prof.cfg, prof.rule) {
+			h.planner.addWith([]string{path}, prof)
 			return
 		}
-		t.Add([]string{path}, st.cfg.Rule.Global, "")
+		t.Add([]string{path}, prof, "")
 	}
 	return h
 }
 
-// AddFiles adds dropped / picked files for preview (UI goroutine).
+// AddFiles adds dropped files for preview (UI goroutine).
 func (h *home) AddFiles(paths []string) {
-	h.planner.rule = h.st.cfg.Rule.Global
 	h.planner.Add(paths)
 }
 
