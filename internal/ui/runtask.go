@@ -100,8 +100,7 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 		if close.Clicked(gtx) {
 			w.Perform(system.ActionClose)
 		}
-		done, total, failed, busy := t.summary()
-		finished := started && !busy && done == total
+		done, total, failed, finished := t.progress(started)
 		// everything succeeded: close right away, no "All done" screen;
 		// the window stays open only when something failed
 		if finished && failed == 0 && total > 0 && !closing {

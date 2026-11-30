@@ -41,6 +41,7 @@ type state struct {
 	pending atomic.Int32 // running background operations
 	drag    atomic.Int32 // number of files dragged over the window, 0 = none
 	posted  chan func()  // callbacks to run on the UI goroutine
+	queued  atomic.Int32 // callbacks posted and not yet run
 }
 
 func newState(cfg *config.Config, w *app.Window) *state {
@@ -56,7 +57,10 @@ func newState(cfg *config.Config, w *app.Window) *state {
 func (s *state) invalidate() { s.win.Invalidate() }
 
 // post schedules f to run on the UI goroutine (before the next frame).
+// Counted in queued until it has run: what the poster did before posting
+// (e.g. a job then marked done) is never seen without the callback pending.
 func (s *state) post(f func()) {
+	s.queued.Add(1)
 	s.posted <- f
 	s.invalidate()
 }
@@ -67,6 +71,7 @@ func (s *state) drain() {
 		select {
 		case f := <-s.posted:
 			f()
+			s.queued.Add(-1)
 		default:
 			return
 		}

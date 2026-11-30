@@ -96,9 +96,6 @@ type tasks struct {
 	// runs on the UI goroutine. nil: queue it right away.
 	onNext func(path string, prof *profile)
 	chain  map[string]int // archive path → continuous extraction depth
-	// following counts continuous extractions posted but not yet started
-	// by their callback; summary reports the queue busy meanwhile
-	following int
 
 	ctx    context.Context
 	stop   context.CancelFunc
@@ -159,12 +156,7 @@ func (t *tasks) AddPlanned(sets []archive.Set, plans []engine.Plan, prof *profil
 	}
 	// One runner per batch: "apply to all" conflict answers stay in the batch.
 	r := engine.NewRunner(engine.Options{Config: prof.cfg.Clone(), Rule: prof.rule, DestDir: dest, Prompter: t.host,
-		SavePassword: func(pw string) {
-			t.st.post(func() {
-				prof.addPassword(pw)
-				t.st.addPassword(pw)
-			})
-		}})
+		SavePassword: t.savePassword(prof)})
 	t.mu.Lock()
 	for i, s := range sets {
 		d := dest
@@ -185,6 +177,17 @@ func (t *tasks) AddPlanned(sets []archive.Set, plans []engine.Plan, prof *profil
 		go t.work()
 	}
 	t.st.invalidate()
+}
+
+// savePassword is engine.Options.SavePassword for jobs run under prof: it
+// keeps a password that worked for the rest of the task and in the settings.
+func (t *tasks) savePassword(prof *profile) func(pw string) {
+	return func(pw string) {
+		t.st.post(func() {
+			prof.addPassword(pw)
+			t.st.addPassword(pw)
+		})
+	}
 }
 
 func (t *tasks) next() *job {
@@ -221,8 +224,8 @@ func (t *tasks) work() {
 // finish records the outcome of job j and starts its continuous extraction.
 func (t *tasks) finish(j *job, res engine.Result, err error) {
 	if err == nil && res.Next != "" {
-		// counted before the job is marked done: summary never sees the job
-		// done without its follow-up (see following)
+		// posted before the job is marked done: progress never sees the job
+		// done without its follow-up still queued (see state.queued)
 		t.follow(j, res.Next)
 	}
 	t.mu.Lock()
@@ -248,7 +251,6 @@ func (t *tasks) follow(j *job, next string) {
 	depth := t.chain[j.set.First] + 1
 	if depth <= maxChain {
 		t.chain[next] = depth
-		t.following++
 	}
 	t.mu.Unlock()
 	if depth > maxChain {
@@ -261,10 +263,6 @@ func (t *tasks) follow(j *job, next string) {
 		} else {
 			t.Add([]string{next}, prof, "")
 		}
-		// the follow-up is queued (busy) or in the preview by now
-		t.mu.Lock()
-		t.following--
-		t.mu.Unlock()
 	})
 }
 
@@ -281,8 +279,18 @@ func (t *tasks) shutdown() {
 	}
 }
 
-// summary returns (finished, total, failed, busy). busy includes continuous
-// extractions posted but not started yet.
+// progress is summary for closing the task window: finished means every job
+// ended and the callbacks they posted (continuous extraction, saved
+// passwords) ran. started: jobs were queued at all.
+func (t *tasks) progress(started bool) (done, total, failed int, finished bool) {
+	done, total, failed, busy := t.summary()
+	// read after summary: a callback posted by a job is counted before the
+	// job is marked done under t.mu, so it is seen here
+	finished = started && !busy && done == total && t.st.queued.Load() == 0
+	return done, total, failed, finished
+}
+
+// summary returns (finished, total, failed, busy).
 func (t *tasks) summary() (done, total, failed int, busy bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -294,7 +302,7 @@ func (t *tasks) summary() (done, total, failed int, busy bool) {
 			failed++
 		}
 	}
-	return done, len(t.jobs), failed, t.busy || t.following > 0
+	return done, len(t.jobs), failed, t.busy
 }
 
 func (t *tasks) clearFinished() {

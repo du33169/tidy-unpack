@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"gioui.org/app"
@@ -11,11 +12,10 @@ import (
 	"tidyunpack/internal/engine"
 )
 
-// The task window closes itself in the frame that sees everything done
-// (RunTask: drain the posted callbacks, then read summary). A continuous
-// extraction posted by the worker between those two steps is not run yet,
-// yet must keep the window open.
-func TestAutoCloseWaitsForContinuousExtraction(t *testing.T) {
+// testTaskWindow is a task window's queue with its only job running on the
+// worker, which the tests play.
+func testTaskWindow(t *testing.T) (*state, *tasks, *job, string) {
+	t.Helper()
 	dir := t.TempDir()
 	cfg, err := config.Load(filepath.Join(dir, config.FileName))
 	if err != nil {
@@ -23,15 +23,21 @@ func TestAutoCloseWaitsForContinuousExtraction(t *testing.T) {
 	}
 	st := &state{cfg: cfg, win: new(app.Window), posted: make(chan func(), 4)}
 	q := newTasks(st, nil)
-	var followed []string
-	q.onNext = func(path string, _ *profile) { followed = append(followed, path) }
-
-	// the worker is running the task's only job
 	outer := filepath.Join(dir, "outer.tar.gz")
 	j := &job{set: archive.Set{First: outer, Volumes: []string{outer}}, dest: dir,
 		prof: newProfile(cfg, config.RuleHere), status: jobRunning}
 	q.jobs, q.busy = []*job{j}, true
-	started := true
+	return st, q, j, dir
+}
+
+// The task window closes itself in the frame that sees everything done
+// (RunTask: drain the posted callbacks, then read progress). A continuous
+// extraction posted by the worker between those two steps is not run yet,
+// yet must keep the window open.
+func TestAutoCloseWaitsForContinuousExtraction(t *testing.T) {
+	st, q, j, dir := testTaskWindow(t)
+	var followed []string
+	q.onNext = func(path string, _ *profile) { followed = append(followed, path) }
 
 	// frame, part 1: the callbacks posted so far are run (none)
 	st.drain()
@@ -45,9 +51,7 @@ func TestAutoCloseWaitsForContinuousExtraction(t *testing.T) {
 	}
 
 	// frame, part 2: RunTask's auto close condition
-	done, total, failed, busy := q.summary()
-	finished := started && !busy && done == total
-	if finished && failed == 0 && total > 0 {
+	if _, _, _, finished := q.progress(true); finished {
 		t.Errorf("window closes with the continuous extraction of %s still posted (run: %v)", inner, followed)
 	}
 
@@ -58,7 +62,37 @@ func TestAutoCloseWaitsForContinuousExtraction(t *testing.T) {
 	}
 	// nothing was queued for it (onNext above adds no job): the window may
 	// close now
-	if _, _, _, busy := q.summary(); busy {
-		t.Error("still busy after the continuous extraction was handled")
+	if _, _, _, finished := q.progress(true); !finished {
+		t.Error("not finished after the continuous extraction was handled")
+	}
+}
+
+// Same for a password the job saved: the window must not close before it is
+// written to the settings.
+func TestAutoCloseWaitsForSavedPassword(t *testing.T) {
+	st, q, j, _ := testTaskWindow(t)
+
+	st.drain() // frame, part 1
+
+	// the worker: extraction succeeds with a password to save, the job ends
+	q.savePassword(j.prof)("secret")
+	q.finish(j, engine.Result{}, nil)
+	if q.next() != nil {
+		t.Fatal("unexpected job")
+	}
+
+	// frame, part 2
+	if _, _, _, finished := q.progress(true); finished {
+		t.Error("window closes before the saved password is written")
+	}
+
+	st.drain()
+	if !slices.Contains(st.cfg.PasswordBook.Passwords, "secret") ||
+		!slices.Contains(j.prof.cfg.PasswordBook.Passwords, "secret") {
+		t.Errorf("password not kept: settings %v, task %v",
+			st.cfg.PasswordBook.Passwords, j.prof.cfg.PasswordBook.Passwords)
+	}
+	if _, _, _, finished := q.progress(true); !finished {
+		t.Error("not finished after the password was saved")
 	}
 }
