@@ -29,6 +29,7 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 	w := new(app.Window)
 	th := NewTheme()
 	st := newState(cfg, w)
+	st.task = true
 	host := &modalHost{inv: w.Invalidate, raise: raiser(w)}
 	t := newTasks(st, host)
 	var close widget.Clickable

@@ -59,6 +59,12 @@ func main() {
 		return
 	}
 
+	files := flag.Args()
+	// one main window per settings file: another start brings it to the front
+	if len(files) == 0 && !winx.ClaimMain(config.Key(*cfgPath), *openSettings) {
+		return
+	}
+
 	if cfgErr != nil {
 		// keep going with defaults, but tell the user
 		zenity.Warning(i18n.T("Could not read the settings, using defaults:")+"\n"+cfgErr.Error(),
@@ -71,7 +77,6 @@ func main() {
 		os.Exit(2)
 	}
 
-	files := flag.Args()
 	go func() {
 		var err error
 		if len(files) == 0 {

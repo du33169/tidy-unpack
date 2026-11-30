@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"tidyunpack/internal/appinfo"
 	"tidyunpack/internal/i18n"
@@ -208,7 +210,8 @@ type Config struct {
 	Rule         RuleSettings         `json:"rule"`
 	PasswordBook PasswordBookSettings `json:"passwordBook"`
 
-	path string
+	path  string
+	known []string // the passwords in the file when it was last read or written
 }
 
 // UISettings are the interface preferences.
@@ -317,9 +320,30 @@ func DefaultPath() string {
 	return filepath.Join(filepath.Dir(exe), FileName)
 }
 
+// Key identifies the settings file at path (case-insensitive, absolute),
+// for names shared by the instances using it.
+func Key(path string) string {
+	if p, err := filepath.Abs(path); err == nil {
+		path = p
+	}
+	h := fnv.New64a()
+	h.Write([]byte(strings.ToLower(path)))
+	return fmt.Sprintf("%016x", h.Sum64())
+}
+
 // Load reads the config file; a missing file yields defaults, an unreadable
 // one yields defaults and the error.
 func Load(path string) (*Config, error) {
+	defer lock(path)()
+	c, err := load(path)
+	if err == nil {
+		c.known = slices.Clone(c.PasswordBook.Passwords)
+	}
+	return c, err
+}
+
+// load is Load without the lock.
+func load(path string) (*Config, error) {
 	c := Default()
 	c.path = path
 	b, err := os.ReadFile(path)
@@ -349,24 +373,68 @@ func Load(path string) (*Config, error) {
 
 func (c *Config) Path() string { return c.path }
 
-// Save writes the config atomically.
+// Save writes the whole config: the main window's, the only instance that
+// changes the settings. Passwords other instances (task windows) added to the
+// file since c last read or wrote it are kept, and added to c.
 func (c *Config) Save() error {
+	defer lock(c.path)()
+	if d, err := load(c.path); err == nil {
+		for _, pw := range d.PasswordBook.Passwords {
+			if !slices.Contains(c.known, pw) && !slices.Contains(c.PasswordBook.Passwords, pw) {
+				c.PasswordBook.Passwords = append(c.PasswordBook.Passwords, pw)
+			}
+		}
+	}
+	if err := c.write(); err != nil {
+		return err
+	}
+	c.known = slices.Clone(c.PasswordBook.Passwords)
+	return nil
+}
+
+// Update applies f to c and to the file, whose other settings are kept: for
+// task windows, which must not write back the settings they read at start.
+// An unreadable file is not overwritten.
+func (c *Config) Update(f func(*Config)) error {
+	f(c)
+	defer lock(c.path)()
+	d, err := load(c.path)
+	if err != nil {
+		return err
+	}
+	f(d)
+	return d.write()
+}
+
+// write writes the config atomically, through a temporary file of its own.
+func (c *Config) write() error {
 	c.normalize()
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := c.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(c.path), filepath.Base(c.path)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, c.path)
+	_, err = f.Write(b)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), c.path)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
 }
 
 // Clone returns a copy (sharing the file path).
 func (c *Config) Clone() *Config {
 	n := *c
 	n.PasswordBook.Passwords = slices.Clone(c.PasswordBook.Passwords)
+	n.known = slices.Clone(c.known)
 	return &n
 }
 

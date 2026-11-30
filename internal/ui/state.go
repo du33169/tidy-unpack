@@ -28,6 +28,9 @@ type state struct {
 	cfg *config.Config
 	exe string // our own executable, used for the context menu
 	win *app.Window
+	// task: a task window, which saves only what it changes (see update);
+	// the main window owns the settings
+	task bool
 
 	mu        sync.Mutex
 	szVersion string
@@ -125,8 +128,24 @@ func (s *state) sevenZipOK() bool {
 	return v != ""
 }
 
+// save writes the whole settings (main window).
 func (s *state) save() {
-	err := s.cfg.Save()
+	s.saved(s.cfg.Save())
+}
+
+// update applies f to the settings and saves them: all of them in the main
+// window, only f's change in a task window, which must not write back the
+// settings it read at start.
+func (s *state) update(f func(*config.Config)) {
+	if s.task {
+		s.saved(s.cfg.Update(f))
+		return
+	}
+	f(s.cfg)
+	s.save()
+}
+
+func (s *state) saved(err error) {
 	s.mu.Lock()
 	s.saveErr = ""
 	if err != nil {
@@ -135,14 +154,16 @@ func (s *state) save() {
 	s.mu.Unlock()
 }
 
-// addPassword adds pw to the password book, if new, and saves the settings.
+// addPassword adds pw to the password book, if new, and saves it.
 func (s *state) addPassword(pw string) {
-	b := &s.cfg.PasswordBook
-	if pw == "" || slices.Contains(b.Passwords, pw) {
+	if pw == "" || slices.Contains(s.cfg.PasswordBook.Passwords, pw) {
 		return
 	}
-	b.Passwords = append(b.Passwords, pw)
-	s.save()
+	s.update(func(c *config.Config) {
+		if b := &c.PasswordBook; !slices.Contains(b.Passwords, pw) {
+			b.Passwords = append(b.Passwords, pw)
+		}
+	})
 }
 
 // setMenu installs / removes the context menu in the background; done (may

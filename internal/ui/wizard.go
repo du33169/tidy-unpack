@@ -6,6 +6,7 @@ import (
 	"gioui.org/widget"
 	"github.com/ncruces/zenity"
 
+	"tidyunpack/internal/config"
 	"tidyunpack/internal/sevenzip"
 	"tidyunpack/internal/winx"
 )
@@ -97,7 +98,9 @@ func (w *wizard) Layout(gtx C, th *Theme) D {
 		w.step = 0
 	}
 	if w.finish.Clicked(gtx) && !w.working {
-		w.st.save()
+		// the wizard also runs in task windows: save only the 7-Zip path
+		p := w.st.cfg.Integration.SevenZipPath
+		w.st.update(func(c *config.Config) { c.Integration.SevenZipPath = p })
 		if !w.menu.Value {
 			w.onDone()
 		} else {

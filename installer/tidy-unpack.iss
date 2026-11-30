@@ -102,7 +102,9 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 Filename: "{app}\{#AppExe}"; Parameters: "--uninstall-menu"; Flags: runhidden waituntilterminated; RunOnceId: "UninstallMenu"
 
 [UninstallDelete]
-; left behind by an interrupted settings save
+; left behind by an interrupted settings save (<file>.<random>.tmp; older
+; versions used <file>.tmp)
+Type: files; Name: "{app}\{#ConfigFile}.*.tmp"
 Type: files; Name: "{app}\{#ConfigFile}.tmp"
 
 [Code]

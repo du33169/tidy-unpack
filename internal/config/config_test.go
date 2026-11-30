@@ -138,3 +138,83 @@ func TestLoadRejectsOtherVersion(t *testing.T) {
 		})
 	}
 }
+
+// The main window saves all of its settings, a task window only what it
+// changes; passwords a task window adds are kept by the main window's next
+// save, and passwords the main window removed are not brought back.
+func TestSaveAndUpdateBetweenInstances(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, FileName)
+	c := Default()
+	c.path = p
+	c.PasswordBook.Passwords = []string{"a", "b"}
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	main, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	main.Rule.Global = RuleHere
+	main.PasswordBook.Passwords = []string{"b"} // "a" removed
+	if err := main.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := task.Update(func(c *Config) { c.PasswordBook.Passwords = append(c.PasswordBook.Passwords, "c") }); err != nil {
+		t.Fatal(err)
+	}
+	if got := task.PasswordBook.Passwords; !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Errorf("task window's own passwords %q", got)
+	}
+	main.Behavior.OnConflict = ConflictRename
+	if err := main.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if got := main.PasswordBook.Passwords; !slices.Equal(got, []string{"b", "c"}) {
+		t.Errorf("main window's passwords %q", got)
+	}
+
+	d, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Rule.Global != RuleHere || d.Behavior.OnConflict != ConflictRename ||
+		!slices.Equal(d.PasswordBook.Passwords, []string{"b", "c"}) {
+		t.Errorf("file: rule %q, conflict %q, passwords %q", d.Rule.Global, d.Behavior.OnConflict, d.PasswordBook.Passwords)
+	}
+	if tmp, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(tmp) > 0 {
+		t.Errorf("temporary files left: %q", tmp)
+	}
+}
+
+// A task window does not overwrite a settings file it cannot read.
+func TestUpdateKeepsUnreadableFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), FileName)
+	if err := os.WriteFile(p, []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := Load(p)
+	if err := c.Update(func(c *Config) { c.Integration.SevenZipPath = "7z.exe" }); err == nil {
+		t.Error("no error")
+	}
+	if b, _ := os.ReadFile(p); string(b) != "{broken" {
+		t.Errorf("file overwritten: %q", b)
+	}
+	if c.Integration.SevenZipPath != "7z.exe" {
+		t.Error("not applied in memory")
+	}
+}
+
+func TestKeyIgnoresCase(t *testing.T) {
+	if Key(`C:\Apps\Tidy\tidy-unpack.json`) != Key(`c:\apps\tidy\TIDY-UNPACK.json`) {
+		t.Error("keys differ")
+	}
+	if Key(`C:\a\tidy-unpack.json`) == Key(`C:\b\tidy-unpack.json`) {
+		t.Error("same key for two files")
+	}
+}

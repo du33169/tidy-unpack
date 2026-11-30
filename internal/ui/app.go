@@ -116,9 +116,17 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 		})
 	}
 	drops := make(chan []string, 8)
+	activations := make(chan bool, 4) // another start of the main window: open the settings?
 	defer m.tasks.shutdown()
 	return loop(w, m.st.drain,
 		func(hwnd uintptr) {
+			winx.OnActivate(hwnd, config.Key(cfg.Path()), func(settings bool) {
+				select {
+				case activations <- settings:
+				default:
+				}
+				go w.Perform(system.ActionRaise) // restores a minimized window too
+			})
 			// Callbacks run on the window thread: never block on the UI goroutine.
 			h := winx.DropHandler{
 				Enter: func(files []string) bool {
@@ -153,6 +161,10 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 						m.tab = 0
 						m.st.drag.Store(0)
 						m.home.AddFiles(p)
+					}
+				case settings := <-activations:
+					if settings && m.wizard == nil {
+						m.tab = 1
 					}
 				default:
 					break drain
