@@ -1,16 +1,20 @@
 package ui
 
 import (
+	"strings"
+
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ncruces/zenity"
 
+	"tidyunpack/internal/archive"
 	"tidyunpack/internal/i18n"
 	"tidyunpack/internal/sevenzip"
 	"tidyunpack/internal/winx"
 )
 
-// The "General" tab: the language, 7-Zip and the Explorer context menu.
+// The "General" page: the language, 7-Zip, the Explorer context menu and the
+// behavior around an extraction.
 
 func (s *settings) setSevenZip(p string) {
 	s.st.cfg.Integration.SevenZipPath = p
@@ -18,10 +22,19 @@ func (s *settings) setSevenZip(p string) {
 	s.st.refresh()
 }
 
-// updateGeneral handles the general tab. Its settings are saved by the calls
-// that apply them (language, 7-Zip path, context menu).
-func (s *settings) updateGeneral(gtx C) {
+// updateGeneral handles the general page and reports whether the behavior
+// settings were changed. The others are saved by the calls that apply them
+// (language, 7-Zip path, context menu).
+func (s *settings) updateGeneral(gtx C) (changed bool) {
 	c := s.st.cfg
+	if s.del.Update(gtx) {
+		c.Behavior.DeleteArchiveAfterExtract = s.del.Value
+		changed = true
+	}
+	if s.nested.Update(gtx) {
+		c.Behavior.ExtractNestedArchives = s.nested.Value
+		changed = true
+	}
 	// config may have been changed elsewhere (wizard / home "Detect")
 	if c.Integration.SevenZipPath != s.pathSynced {
 		s.path.SetText(c.Integration.SevenZipPath)
@@ -71,6 +84,7 @@ func (s *settings) updateGeneral(gtx C) {
 	if _, _, menu := s.st.status(); !s.st.busy() {
 		s.menu.Value = menu == winx.MenuInstalled
 	}
+	return changed
 }
 
 // languageCard: the language of the interface.
@@ -152,6 +166,42 @@ func (s *settings) integrationCard(gtx C, th *Theme) D {
 					}
 					return layout.Inset{Top: 6}.Layout(gtx, th.Text(12, colDanger, s.menuErr).Layout)
 				}),
+			)
+		},
+	)
+}
+
+// behaviorCard: deleting the original archive and continuous extraction.
+// Destination conflicts are always asked (see the conflict dialog).
+func (s *settings) behaviorCard(gtx C, th *Theme) D {
+	return cardSections(gtx, th, T("Behavior"),
+		func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx C) D {
+					return col(gtx,
+						layout.Rigid(th.Subheading(T("Delete the original archive after extraction")).Layout),
+						vgap(4),
+						layout.Rigid(th.Muted(T("Moved to the Recycle Bin; all volumes of a split archive are deleted")).Layout),
+					)
+				}),
+				hgap(12),
+				layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.del) }),
+			)
+		},
+		func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx C) D {
+					return col(gtx,
+						layout.Rigid(th.Subheading(T("Continuous extraction")).Layout),
+						vgap(4),
+						layout.Rigid(th.Muted(T("If the result is a single archive (e.g. the .tar of a .tar.gz), extract it again with the auto extraction rule.")).Layout),
+						vgap(4),
+						layout.Rigid(th.Muted(T("Formats: {{.List}}",
+							"List", strings.Join(archive.NestedExtensions, " "))).Layout),
+					)
+				}),
+				hgap(12),
+				layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.nested) }),
 			)
 		},
 	)

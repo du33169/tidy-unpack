@@ -11,7 +11,7 @@ import (
 	"tidyunpack/internal/config"
 )
 
-// The "Password book" tab: the saved passwords, picked from a list when asked
+// The "Password book" page: the saved passwords, picked from a list when asked
 // for one, or tried automatically before asking.
 
 var bookModeChoices = []struct {
@@ -32,7 +32,7 @@ func splitPasswords(text string) []string {
 	return slices.DeleteFunc(lines, func(l string) bool { return l == "" })
 }
 
-// updateBook handles the password book tab and reports whether the settings
+// updateBook handles the password book page and reports whether the settings
 // were changed.
 func (s *settings) updateBook(gtx C) (changed bool) {
 	b := &s.st.cfg.PasswordBook
@@ -99,7 +99,7 @@ func (s *settings) passwordBookCard(gtx C, th *Theme) D {
 			)
 		}
 	}
-	return cardSections(gtx, th, T("Password book"),
+	return cardSections(gtx, th, "", // the page title says it
 		func(gtx C) D {
 			return col(gtx,
 				layout.Rigid(th.Subheading(T("Passwords")).Layout),

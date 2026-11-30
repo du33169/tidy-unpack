@@ -88,9 +88,39 @@ type mainWindow struct {
 	settings *settings
 	about    *about
 	wizard   *wizard
-	tab      int // tabHome, tabSettings, tabAbout
-	nav      [3]widget.Clickable
+	tab      int // index in navTabs
+	nav      [len(navTabs)]widget.Clickable
 	accept   atomic.Bool // drops are accepted (no wizard / dialog)
+}
+
+// The pages of the navigation rail, in its order.
+const (
+	tabHome = iota
+	tabExtraction
+	tabPasswords
+	tabGeneral
+	tabAbout
+)
+
+var navTabs = [...]struct {
+	icon       *widget.Icon
+	label      string
+	isSettings bool
+	page       settingsPage // the settings page shown, with isSettings
+}{
+	tabHome:       {icUnarch, M("Extract"), false, 0},
+	tabExtraction: {icRules, M("Rules"), true, pageExtraction},
+	tabPasswords:  {icKey, M("Password book"), true, pagePasswords},
+	tabGeneral:    {icSettings, M("General"), true, pageGeneral},
+	tabAbout:      {icInfo, M("About"), false, 0},
+}
+
+// showTab switches to a page; the settings pages show the current config.
+func (m *mainWindow) showTab(tab int) {
+	if navTabs[tab].isSettings && !navTabs[m.tab].isSettings {
+		m.settings.load()
+	}
+	m.tab = tab
 }
 
 // RunMain opens the configuration / extraction window. Blocks until closed.
@@ -102,17 +132,17 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 	m.st = newState(cfg, w)
 	m.host = &modalHost{inv: w.Invalidate, raise: raiser(w)}
 	m.tasks = newTasks(m.st, m.host)
-	// called while the home page is drawn: the settings appear in the next frame
+	// called while the home page is drawn (7-Zip is not usable): the settings
+	// appear in the next frame
 	m.home = newHome(m.st, m.tasks, func() {
-		m.tab = 1
-		m.settings.load()
+		m.showTab(tabGeneral)
 		m.st.invalidate()
 	})
 	m.settings = newSettings(m.st)
 	m.about = newAbout(m.st, m.host)
 	m.about.upd.start(true)
 	if openSettings {
-		m.tab = 1
+		m.tab = tabGeneral
 	}
 	if needsWizard(m.st) {
 		m.wizard = newWizard(m.st, func() {
@@ -164,13 +194,13 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 				select {
 				case p := <-drops:
 					if m.wizard == nil {
-						m.tab = 0
+						m.tab = tabHome
 						m.st.drag.Store(0)
 						m.home.AddFiles(p)
 					}
 				case settings := <-activations:
 					if settings && m.wizard == nil {
-						m.tab = 1
+						m.showTab(tabGeneral)
 					}
 				default:
 					break drain
@@ -188,10 +218,7 @@ func (m *mainWindow) layout(gtx C) D {
 	}
 	for i := range m.nav {
 		if m.nav[i].Clicked(gtx) {
-			m.tab = i
-			if i == 1 {
-				m.settings.load()
-			}
+			m.showTab(i)
 		}
 	}
 	return m.host.Layout(gtx, th, func(gtx C) D {
@@ -201,13 +228,13 @@ func (m *mainWindow) layout(gtx C) D {
 				gtx.Constraints.Min = gtx.Constraints.Max
 				// the idle home page has its own drop zone; elsewhere an overlay
 				// shows that the dragged files will be added
-				overlay := m.st.dragging() && !(m.tab == 0 && m.home.planner.empty())
+				overlay := m.st.dragging() && !(m.tab == tabHome && m.home.planner.empty())
 				return layout.Stack{}.Layout(gtx,
 					layout.Expanded(func(gtx C) D {
-						switch m.tab {
-						case 1:
-							return m.settings.Layout(gtx, th)
-						case 2:
+						switch t := navTabs[m.tab]; {
+						case t.isSettings:
+							return m.settings.Layout(gtx, th, t.page)
+						case m.tab == tabAbout:
 							return m.about.Layout(gtx, th)
 						}
 						return m.home.Layout(gtx, th)
@@ -270,7 +297,7 @@ func (m *mainWindow) rail(gtx C) D {
 		paint.Fill(gtx.Ops, colBorder)
 	}()
 	return layout.Inset{Top: 22, Bottom: 16, Left: 12, Right: 13}.Layout(gtx, func(gtx C) D {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		children := []layout.FlexChild{
 			layout.Rigid(func(gtx C) D {
 				return layout.Inset{Left: 10, Bottom: 22}.Layout(gtx, func(gtx C) D {
 					return row(gtx,
@@ -280,11 +307,16 @@ func (m *mainWindow) rail(gtx C) D {
 					)
 				})
 			}),
-			layout.Rigid(func(gtx C) D { return th.NavItem(gtx, &m.nav[0], icHome, T("Home"), m.tab == 0) }),
-			vgap(4),
-			layout.Rigid(func(gtx C) D { return th.NavItem(gtx, &m.nav[1], icSettings, T("Settings"), m.tab == 1) }),
-			vgap(4),
-			layout.Rigid(func(gtx C) D { return th.NavItem(gtx, &m.nav[2], icInfo, T("About"), m.tab == 2) }),
+		}
+		for i, t := range navTabs {
+			if i > 0 {
+				children = append(children, vgap(4))
+			}
+			children = append(children, layout.Rigid(func(gtx C) D {
+				return th.NavItem(gtx, &m.nav[i], t.icon, T(t.label), m.tab == i)
+			}))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, append(children,
 			layout.Flexed(1, layout.Spacer{}.Layout),
 			layout.Rigid(func(gtx C) D {
 				return layout.Inset{Left: 10, Bottom: 6}.Layout(gtx, func(gtx C) D { return m.about.upd.badgeLayout(gtx, th) })
@@ -292,6 +324,6 @@ func (m *mainWindow) rail(gtx C) D {
 			layout.Rigid(func(gtx C) D {
 				return layout.Inset{Left: 10}.Layout(gtx, th.Small(T("Version {{.Version}}", "Version", Version)).Layout)
 			}),
-		)
+		)...)
 	})
 }

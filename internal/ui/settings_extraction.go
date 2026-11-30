@@ -1,17 +1,13 @@
 package ui
 
 import (
-	"strings"
-
 	"gioui.org/layout"
 	"gioui.org/text"
 
-	"tidyunpack/internal/archive"
 	"tidyunpack/internal/config"
 )
 
-// The "Extraction" tab: the auto extraction rule, the per-content-type
-// actions and what happens around an extraction.
+// The "Rules" page: the auto extraction rule and the per-content-type actions.
 
 var ruleChoices = []struct {
 	r           config.Rule
@@ -60,7 +56,7 @@ var shapeInfo = []struct {
 	{config.ShapeMultiple, M("Content is multiple files or folders")},
 }
 
-// updateExtraction handles the extraction tab and reports whether the
+// updateExtraction handles the rules page and reports whether the
 // settings were changed.
 func (s *settings) updateExtraction(gtx C) (changed bool) {
 	c := s.st.cfg
@@ -73,14 +69,6 @@ func (s *settings) updateExtraction(gtx C) (changed bool) {
 			*c.ShapeAction(si.s) = config.Action(s.shapes[i].Value)
 			changed = true
 		}
-	}
-	if s.del.Update(gtx) {
-		c.Behavior.DeleteArchiveAfterExtract = s.del.Value
-		changed = true
-	}
-	if s.nested.Update(gtx) {
-		c.Behavior.ExtractNestedArchives = s.nested.Value
-		changed = true
 	}
 	return changed
 }
@@ -99,9 +87,7 @@ func (s *settings) extractionCard(gtx C, th *Theme) D {
 		if !custom {
 			desc = T("Decided by the current rule; the effective choice is shown.")
 		}
-		children := []layout.FlexChild{
-			layout.Rigid(th.Heading(T("Extraction")).Layout),
-			vgap(16),
+		children := []layout.FlexChild{ // no heading: the page title says it
 			layout.Rigid(func(gtx C) D {
 				return th.SegmentedRow(gtx, th.Subheading(T("Auto extraction rule")).Layout,
 					&s.rule, segs, ruleDesc(s.rule.Value))
@@ -147,40 +133,4 @@ func (s *settings) shapeGroup(gtx C, th *Theme, i int, shape config.Shape, title
 		)
 	}
 	return th.SegmentedRow(gtx, heading, enum, segs, desc)
-}
-
-// behaviorCard: deleting the original archive and continuous extraction.
-// Destination conflicts are always asked (see the conflict dialog).
-func (s *settings) behaviorCard(gtx C, th *Theme) D {
-	return cardSections(gtx, th, T("Behavior"),
-		func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D {
-					return col(gtx,
-						layout.Rigid(th.Subheading(T("Delete the original archive after extraction")).Layout),
-						vgap(4),
-						layout.Rigid(th.Muted(T("Moved to the Recycle Bin; all volumes of a split archive are deleted")).Layout),
-					)
-				}),
-				hgap(12),
-				layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.del) }),
-			)
-		},
-		func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D {
-					return col(gtx,
-						layout.Rigid(th.Subheading(T("Continuous extraction")).Layout),
-						vgap(4),
-						layout.Rigid(th.Muted(T("If the result is a single archive (e.g. the .tar of a .tar.gz), extract it again with the auto extraction rule.")).Layout),
-						vgap(4),
-						layout.Rigid(th.Muted(T("Formats: {{.List}}",
-							"List", strings.Join(archive.NestedExtensions, " "))).Layout),
-					)
-				}),
-				hgap(12),
-				layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.nested) }),
-			)
-		},
-	)
 }

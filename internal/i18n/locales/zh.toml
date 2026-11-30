@@ -3,8 +3,6 @@
 # English "other" form). `pixi run test` reports missing / unused entries.
 
 # ---- navigation & common -------------------------------------------------
-"Home" = "主页"
-"Settings" = "设置"
 "Version {{.Version}}" = "版本 {{.Version}}"
 "OK" = "确定"
 "Close" = "关闭"
@@ -22,9 +20,9 @@
 "System" = "跟随系统"
 "Language" = "语言"
 "Integration" = "集成"
-"Extraction" = "解压"
+"General" = "通用"
+"Rules" = "规则"
 "Behavior" = "行为"
-"General" = "常规"
 
 # ---- home ------------------------------------------------------------------
 "Extract" = "解压"
@@ -119,7 +117,9 @@
 "Interactive extract…" = "交互式解压..."
 
 # ---- settings ------------------------------------------------------------
-"Changes are saved automatically." = "修改后自动保存。"
+"How the content of an archive is placed in the destination." = "决定压缩包的内容以什么结构放到目标文件夹。"
+"Passwords tried or offered when an archive is encrypted." = "遇到加密压缩包时，自动尝试或供选择的密码。"
+"Language, 7-Zip integration and what happens around an extraction." = "语言、7-Zip 集成，以及解压前后的处理。"
 "Path of 7z.exe" = "7z.exe 路径"
 "Ready · version {{.Version}}" = "可用 · 版本 {{.Version}}"
 "Not usable" = "不可用"

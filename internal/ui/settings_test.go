@@ -42,7 +42,6 @@ func testSettings(t *testing.T, passwords ...string) (*settings, string) {
 // router, no real input).
 func TestPasswordBookCard(t *testing.T) {
 	s, path := testSettings(t)
-	s.page.Value = pagePasswords
 	th := NewTheme()
 	var r input.Router
 	var ops op.Ops
@@ -50,7 +49,7 @@ func TestPasswordBookCard(t *testing.T) {
 		ops.Reset()
 		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
 			Constraints: layout.Exact(image.Pt(700, 2000)), Now: time.Now()}
-		s.Layout(gtx, th)
+		s.Layout(gtx, th, pagePasswords)
 		if focus != nil {
 			gtx.Execute(key.FocusCmd{Tag: focus})
 		}
@@ -127,48 +126,40 @@ func TestPasswordBookCard(t *testing.T) {
 	}
 }
 
-// The settings page is split into tabs, each showing its own cards.
-func TestSettingsTabs(t *testing.T) {
+// Each settings page shows its own cards, under its title.
+func TestSettingsPages(t *testing.T) {
 	s, _ := testSettings(t)
 	th := NewTheme()
 	var r input.Router
 	var ops op.Ops
-	frame := func() {
-		ops.Reset()
-		s.Layout(layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
-			Constraints: layout.Exact(image.Pt(700, 2000)), Now: time.Now()}, th)
-		r.Frame(&ops)
-	}
-	shown := func(label string) (image.Point, bool) {
+	shown := func(label string) bool {
 		for _, n := range r.AppendSemantics(nil) {
 			if n.Desc.Label == label {
-				return n.Desc.Bounds.Min.Add(image.Pt(5, 5)), true
+				return true
 			}
 		}
-		return image.Point{}, false
+		return false
 	}
-	frame()
-	for _, c := range []struct{ tab, has, hasNot string }{
-		{"Extraction", "Auto extraction rule", "Explorer context menu"},
-		{"Password book", "Maximum simultaneous attempts", "Continuous extraction"},
-		{"General", "Explorer context menu", "Maximum simultaneous attempts"},
+	for _, c := range []struct {
+		page        settingsPage
+		has, hasNot string
+	}{
+		{pageExtraction, "Auto extraction rule", "Continuous extraction"},
+		{pagePasswords, "Maximum simultaneous attempts", "Explorer context menu"},
+		{pageGeneral, "Continuous extraction", "Auto extraction rule"},
 	} {
-		p, ok := shown(T(c.tab))
-		if !ok {
-			t.Fatalf("no tab %q", c.tab)
+		ops.Reset()
+		s.Layout(layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(700, 2000)), Now: time.Now()}, th, c.page)
+		r.Frame(&ops)
+		if !shown(c.page.title()) {
+			t.Errorf("page %d: no title %q", c.page, c.page.title())
 		}
-		pos := f32.Pt(float32(p.X), float32(p.Y))
-		r.Queue(
-			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos},
-			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos},
-		)
-		frame()
-		frame()
-		if _, ok := shown(T(c.has)); !ok {
-			t.Errorf("tab %q: no %q", c.tab, c.has)
+		if !shown(T(c.has)) {
+			t.Errorf("page %d: no %q", c.page, c.has)
 		}
-		if _, ok := shown(T(c.hasNot)); ok {
-			t.Errorf("tab %q shows %q", c.tab, c.hasNot)
+		if shown(T(c.hasNot)) {
+			t.Errorf("page %d shows %q", c.page, c.hasNot)
 		}
 	}
 }
@@ -189,7 +180,7 @@ func TestAddPassword(t *testing.T) {
 	var ops op.Ops
 	var r input.Router
 	s.Layout(layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
-		Constraints: layout.Exact(image.Pt(700, 2000)), Now: time.Now()}, NewTheme())
+		Constraints: layout.Exact(image.Pt(700, 2000)), Now: time.Now()}, NewTheme(), pagePasswords)
 	if got := s.passwords.Text(); got != "abc\nsecret" {
 		t.Errorf("settings field %q", got)
 	}

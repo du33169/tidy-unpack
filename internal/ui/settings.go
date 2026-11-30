@@ -8,15 +8,15 @@ import (
 	"gioui.org/widget"
 )
 
-// The settings page: a fixed title with tabs, and the cards of the shown tab.
-// Each tab has its own file (settings_*.go) with its cards and the handling of
-// their input. Only the display is split into tabs: the settings file is not.
+// The settings pages of the navigation rail: rules, password book and
+// general. Each page has its own file (settings_*.go) with its
+// cards and the handling of their input. They share one settings value, as
+// they share the settings file: only the display is split.
 
 type settings struct {
 	st *state
 
-	page      widget.Enum // settingsPages key of the shown tab
-	pageShown string      // the tab the list's scroll position belongs to
+	pageShown settingsPage // the page the list's scroll position belongs to
 	list      widget.List
 
 	// general
@@ -41,21 +41,38 @@ type settings struct {
 	concurrencyEdit bool // the concurrency field has the focus
 }
 
+type settingsPage int
+
 const (
-	pageGeneral    = "general"
-	pageExtraction = "extraction"
-	pagePasswords  = "passwords"
+	pageExtraction settingsPage = iota
+	pagePasswords
+	pageGeneral
 )
 
-var settingsPages = []struct{ key, label string }{
-	{pageGeneral, M("General")},
-	{pageExtraction, M("Extraction")},
-	{pagePasswords, M("Password book")},
+// title is the page's name, in the navigation rail and above its cards.
+func (p settingsPage) title() string {
+	switch p {
+	case pageExtraction:
+		return T("Rules")
+	case pagePasswords:
+		return T("Password book")
+	}
+	return T("General")
+}
+
+// subtitle says what the page is for, under its title.
+func (p settingsPage) subtitle() string {
+	switch p {
+	case pageExtraction:
+		return T("How the content of an archive is placed in the destination.")
+	case pagePasswords:
+		return T("Passwords tried or offered when an archive is encrypted.")
+	}
+	return T("Language, 7-Zip integration and what happens around an extraction.")
 }
 
 func newSettings(st *state) *settings {
 	s := &settings{st: st}
-	s.page.Value = pageGeneral
 	s.list.Axis = layout.Vertical
 	s.path.SingleLine = true
 	s.concurrency.SingleLine = true
@@ -85,31 +102,27 @@ func (s *settings) load() {
 	s.concurrency.SetText(strconv.Itoa(c.PasswordBook.MaxConcurrency))
 }
 
-// update handles the input of every tab (the hidden ones have none, but keep
+// update handles the input of every page (the hidden ones have none, but keep
 // their widgets in sync with the config) and saves what was changed.
 func (s *settings) update(gtx C) {
-	s.updateGeneral(gtx)
-	changed := s.updateExtraction(gtx)
+	changed := s.updateGeneral(gtx)
+	if s.updateExtraction(gtx) {
+		changed = true
+	}
 	if s.updateBook(gtx) {
 		changed = true
 	}
 	if changed {
 		s.st.save()
 	}
-	s.page.Update(gtx)
-	if s.page.Value != s.pageShown { // each tab starts at its top
-		s.list.Position = layout.Position{}
-		s.pageShown = s.page.Value
-	}
 }
 
-// cards returns the cards of the shown tab.
-func (s *settings) cards(th *Theme) []layout.Widget {
-	switch s.page.Value {
+// cards returns the cards of a page.
+func (s *settings) cards(th *Theme, page settingsPage) []layout.Widget {
+	switch page {
 	case pageExtraction:
 		return []layout.Widget{
 			func(gtx C) D { return s.extractionCard(gtx, th) },
-			func(gtx C) D { return s.behaviorCard(gtx, th) },
 		}
 	case pagePasswords:
 		return []layout.Widget{
@@ -119,13 +132,19 @@ func (s *settings) cards(th *Theme) []layout.Widget {
 		return []layout.Widget{
 			func(gtx C) D { return s.languageCard(gtx, th) },
 			func(gtx C) D { return s.integrationCard(gtx, th) },
+			func(gtx C) D { return s.behaviorCard(gtx, th) },
 		}
 	}
 }
 
-func (s *settings) Layout(gtx C, th *Theme) D {
+// Layout draws one of the settings pages.
+func (s *settings) Layout(gtx C, th *Theme, page settingsPage) D {
 	s.update(gtx)
-	sections := append(s.cards(th), func(gtx C) D {
+	if page != s.pageShown { // each page starts at its top
+		s.list.Position = layout.Position{}
+		s.pageShown = page
+	}
+	sections := append(s.cards(th, page), func(gtx C) D {
 		s.st.mu.Lock()
 		saveErr := s.st.saveErr
 		s.st.mu.Unlock()
@@ -135,23 +154,14 @@ func (s *settings) Layout(gtx C, th *Theme) D {
 		return D{}
 	})
 
-	// the title and the tabs stay in place; the tab's cards scroll
+	// the title stays in place; the cards scroll
 	return col(gtx,
 		layout.Rigid(func(gtx C) D {
 			return layout.Inset{Top: 28, Left: 28, Right: 28, Bottom: 18}.Layout(gtx, func(gtx C) D {
-				segs := make([]segment, len(settingsPages))
-				for i, p := range settingsPages {
-					segs[i] = segment{p.key, T(p.label)}
-				}
 				return col(gtx,
-					layout.Rigid(th.Title(T("Settings")).Layout),
+					layout.Rigid(th.Title(page.title()).Layout),
 					vgap(4),
-					layout.Rigid(th.Muted(T("Changes are saved automatically.")).Layout),
-					vgap(16),
-					layout.Rigid(func(gtx C) D {
-						gtx.Constraints.Min.X = 0 // natural width, left-aligned
-						return th.Segmented(gtx, &s.page, segs)
-					}),
+					layout.Rigid(th.Muted(page.subtitle()).Layout),
 				)
 			})
 		}),
@@ -180,15 +190,19 @@ func labeledDivider(gtx C, th *Theme, label string) D {
 	)
 }
 
-// cardSections is a card with a heading and items separated by dividers.
+// cardSections is a card with a heading (none if "", when the page title says
+// it) and items separated by dividers.
 func cardSections(gtx C, th *Theme, heading string, items ...layout.Widget) D {
 	return Card(gtx, func(gtx C) D {
-		children := []layout.FlexChild{layout.Rigid(th.Heading(heading).Layout)}
+		var children []layout.FlexChild
+		if heading != "" {
+			children = append(children, layout.Rigid(th.Heading(heading).Layout), vgap(16))
+		}
 		for i, w := range items {
 			if i > 0 {
-				children = append(children, vgap(16), layout.Rigid(Divider))
+				children = append(children, vgap(16), layout.Rigid(Divider), vgap(16))
 			}
-			children = append(children, vgap(16), layout.Rigid(w))
+			children = append(children, layout.Rigid(w))
 		}
 		return col(gtx, children...)
 	})
