@@ -64,12 +64,14 @@ func loop(w *app.Window, th *Theme, cfg *config.Config, drain func(), onHWND fun
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
 			if hwnd != 0 {
+				winx.SetRecycleOwner(0)
 				winx.DisableFileDrop(hwnd)
 			}
 			return e.Err
 		case app.Win32ViewEvent:
 			if e.Valid() {
 				hwnd = e.HWND
+				winx.SetRecycleOwner(hwnd)
 				titleBar(hwnd, th.dark)
 				if onHWND != nil {
 					// Must not run synchronously: Gio's window thread is blocked until

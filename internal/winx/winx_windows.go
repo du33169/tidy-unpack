@@ -7,6 +7,7 @@ package winx
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 
@@ -41,14 +42,25 @@ type shFileOpStruct struct {
 }
 
 const (
-	foDelete          = 0x0003
-	fofSilent         = 0x0004
-	fofNoConfirmation = 0x0010
-	fofAllowUndo      = 0x0040
-	fofNoErrorUI      = 0x0400
+	foDelete           = 0x0003
+	fofNoConfirmation  = 0x0010
+	fofAllowUndo       = 0x0040
+	fofNoErrorUI       = 0x0400
+	fofWantNukeWarning = 0x4000
 )
 
-// Recycle moves the given files/directories to the recycle bin.
+// recycleOwner is the window that owns the Shell's progress and
+// confirmation dialogs of Recycle; 0 for none.
+var recycleOwner atomic.Uintptr
+
+// SetRecycleOwner sets the window that owns the dialogs of Recycle (0 for
+// none). Each process has one window, set when it is created.
+func SetRecycleOwner(hwnd uintptr) { recycleOwner.Store(hwnd) }
+
+// Recycle moves the given files/directories to the recycle bin. The Shell
+// shows its progress dialog for long deletions, and asks first when an item
+// cannot be recycled and would be deleted permanently: a "no" returns an
+// error and leaves that item in place.
 func Recycle(paths ...string) error {
 	if len(paths) == 0 {
 		return nil
@@ -64,9 +76,12 @@ func Recycle(paths ...string) error {
 	}
 	buf = append(buf, 0)
 	op := shFileOpStruct{
-		wFunc:  foDelete,
-		pFrom:  &buf[0],
-		fFlags: fofAllowUndo | fofNoConfirmation | fofSilent | fofNoErrorUI,
+		hwnd:  recycleOwner.Load(),
+		wFunc: foDelete,
+		pFrom: &buf[0],
+		// no confirmations, except the one before deleting permanently
+		// (WantNukeWarning overrides NoConfirmation for that one)
+		fFlags: fofAllowUndo | fofNoConfirmation | fofWantNukeWarning | fofNoErrorUI,
 	}
 	r, _, _ := procSHFileOpW.Call(uintptr(unsafe.Pointer(&op)))
 	if r != 0 {
