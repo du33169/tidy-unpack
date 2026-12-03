@@ -19,6 +19,7 @@ import (
 
 	"tidyunpack/internal/config"
 	"tidyunpack/internal/engine"
+	"tidyunpack/internal/sevenzip"
 )
 
 // modal is a dialog drawn above the window content.
@@ -180,7 +181,7 @@ func dialogFrame(gtx C, th *Theme, width unit.Dp, title, subtitle string, body l
 
 type passwordModal struct {
 	name    string
-	retry   bool
+	retry   string // why the last password failed; "" = nothing to say
 	in      passwordInput
 	ok, no  widget.Clickable
 	focused bool
@@ -195,7 +196,13 @@ type passwordReply struct {
 }
 
 func newPasswordModal(req engine.PasswordRequest) *passwordModal {
-	m := &passwordModal{name: req.ArchiveName, retry: req.Retry, canSave: req.CanSave}
+	m := &passwordModal{name: req.ArchiveName, canSave: req.CanSave}
+	switch {
+	case req.MaybeDamaged:
+		m.retry = wrongPasswordText(sevenzip.ErrPasswordOrData)
+	case req.Retry:
+		m.retry = wrongPasswordText(sevenzip.ErrPassword)
+	}
 	m.in.init()
 	m.in.setChoices(req.Choices)
 	m.in.tried = req.BookTried
@@ -257,13 +264,13 @@ func (m *passwordModal) layout(gtx C, th *Theme) D {
 						layout.Flexed(1, func(gtx C) D {
 							// always claim the full width so the buttons sit at the right
 							full := D{Size: image.Pt(gtx.Constraints.Max.X, 0)}
-							if !m.retry {
+							if m.retry == "" {
 								return full
 							}
 							d := row(gtx,
 								layout.Rigid(func(gtx C) D { return icon(gtx, icErr, colDanger, 16) }),
 								hgap(6),
-								layout.Flexed(1, th.Text(13, colDanger, T("Wrong password, please try again.")).Layout),
+								layout.Flexed(1, th.Text(13, colDanger, m.retry).Layout),
 							)
 							d.Size.X = full.Size.X
 							return d

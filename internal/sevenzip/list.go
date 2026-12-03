@@ -49,8 +49,11 @@ func cmdError(ctx context.Context, err error, stderr string) error {
 		return ctx.Err()
 	}
 	msg := strings.TrimSpace(stderr)
-	if rePassword.MatchString(msg) {
+	if rePassword.MatchString(rePasswordOrData.ReplaceAllString(msg, "")) {
 		return ErrPassword
+	}
+	if rePasswordOrData.MatchString(msg) {
+		return ErrPasswordOrData
 	}
 	if msg == "" {
 		msg = err.Error()

@@ -299,13 +299,22 @@ func (p *planner) inspect(it *planItem) {
 	}()
 }
 
+// wrongPasswordText is the hint for err, a sevenzip.ErrPassword: when 7z
+// cannot tell a wrong password from damaged data it mentions both.
+func wrongPasswordText(err error) string {
+	if errors.Is(err, sevenzip.ErrPasswordOrData) {
+		return T("The password may be wrong, or the archive data may be damaged.")
+	}
+	return T("Wrong password, please try again.")
+}
+
 func (p *planner) inspected(it *planItem, an engine.Analysis, listing sevenzip.Listing, err error) {
 	it.loading = false
 	switch {
 	case errors.Is(err, sevenzip.ErrPassword):
 		it.locked = true
 		if it.password != "" {
-			it.pwErr = T("Wrong password, please try again.")
+			it.pwErr = wrongPasswordText(err)
 		}
 		it.password, it.typed = "", false
 		return
@@ -367,7 +376,7 @@ func (p *planner) check(it *planItem, passwords []string, typed bool) {
 			case !typed:
 				it.bookTried = true
 			case errors.Is(err, sevenzip.ErrPassword):
-				it.pwErr = T("Wrong password, please try again.")
+				it.pwErr = wrongPasswordText(err)
 			default:
 				// a damaged archive or 7z failing: extraction checks the
 				// password and reports what is wrong

@@ -51,12 +51,13 @@ type LayoutRequest struct {
 
 // PasswordRequest is shown to the user when an archive needs a password.
 type PasswordRequest struct {
-	ArchiveName string
-	Retry       bool     // the last password was wrong
-	Choices     []string // saved passwords to pick from
-	BookTried   bool     // the password book (Choices) was tried and none of it works
-	CanSave     bool     // offer "save to the password book" (it is used: PasswordBookSettings.InUse)
-	Save        bool     // initial state of "save to the password book"
+	ArchiveName  string
+	Retry        bool     // the last password was wrong
+	MaybeDamaged bool     // the last extraction failed in a way damaged data causes too (sevenzip.ErrPasswordOrData)
+	Choices      []string // saved passwords to pick from
+	BookTried    bool     // the password book (Choices) was tried and none of it works
+	CanSave      bool     // offer "save to the password book" (it is used: PasswordBookSettings.InUse)
+	Save         bool     // initial state of "save to the password book"
 }
 
 // Prompter asks the user. All methods are called from the worker goroutine
@@ -334,6 +335,7 @@ func (r *Runner) extract(ctx context.Context, archivePath, outDir, password stri
 		choices = book.Passwords
 	}
 	bookTried, bookFailed, asked := false, false, false
+	maybeDamaged := false                // the last extraction failed with sevenzip.ErrPasswordOrData
 	save := savePassword && book.InUse() // the last answer to "save to the password book"
 	toSave := ""                         // the password being tried, when the user asked to save it
 	if save {
@@ -357,7 +359,7 @@ func (r *Runner) extract(ctx context.Context, archivePath, outDir, password stri
 		}
 		report(i18n.T("Waiting for the password"), -1)
 		pw, sv, ok := r.opt.Prompter.Password(PasswordRequest{ArchiveName: displayName, Retry: asked,
-			Choices: choices, BookTried: bookFailed, CanSave: book.InUse(), Save: save})
+			MaybeDamaged: maybeDamaged, Choices: choices, BookTried: bookFailed, CanSave: book.InUse(), Save: save})
 		if !ok {
 			return "", ErrCanceled
 		}
@@ -398,6 +400,7 @@ func (r *Runner) extract(ctx context.Context, archivePath, outDir, password stri
 			return err
 		}
 		needed = true
+		maybeDamaged = errors.Is(err, sevenzip.ErrPasswordOrData)
 	}
 }
 

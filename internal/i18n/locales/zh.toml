@@ -69,6 +69,7 @@
 "Password required · {{.Name}}" = "需要密码 · {{.Name}}"
 "This archive is encrypted. Enter the password." = "压缩包已加密，请输入密码。"
 "Wrong password, please try again." = "密码不正确，请重试。"
+"The password may be wrong, or the archive data may be damaged." = "密码可能不正确，也可能是压缩包数据已损坏。"
 "Password" = "密码"
 "Destination already exists" = "目标已存在"
 "Merge and overwrite" = "合并并覆盖"

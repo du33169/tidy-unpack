@@ -43,7 +43,7 @@ func (l Listing) NeedsPassword() bool {
 // FindPassword returns the first of passwords found to open the encrypted
 // archive, trying up to maxConcurrency at a time, each in its own 7z process.
 // It returns ErrPassword when none works, or when l, the archive's listing, is
-// not Testable. When some attempt failed for another reason (a damaged
+// not Testable; ErrPasswordOrData when some attempt failed that way. When some attempt failed for another reason (a damaged
 // archive, 7z failing), that error is returned instead: a wrong password is
 // then not known for sure.
 func FindPassword(ctx context.Context, exe, archivePath string, l Listing, passwords []string, maxConcurrency int) (string, error) {
@@ -71,13 +71,14 @@ func FindPassword(ctx context.Context, exe, archivePath string, l Listing, passw
 	tryCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
-		wg    sync.WaitGroup
-		next  atomic.Int64
-		once  sync.Once
-		found string
-		ok    bool
-		mu    sync.Mutex
-		other error // the first failure that is not a wrong password
+		wg     sync.WaitGroup
+		next   atomic.Int64
+		once   sync.Once
+		found  string
+		ok     bool
+		mu     sync.Mutex
+		other  error       // the first failure that is not a wrong password
+		orData atomic.Bool // some failure may also be damaged data
 	)
 	for range min(max(maxConcurrency, 1), len(passwords)) {
 		wg.Go(func() {
@@ -91,6 +92,8 @@ func FindPassword(ctx context.Context, exe, archivePath string, l Listing, passw
 				case err == nil:
 					once.Do(func() { found, ok = passwords[i], true })
 					cancel() // stop the other attempts
+				case errors.Is(err, ErrPasswordOrData):
+					orData.Store(true)
 				case !errors.Is(err, ErrPassword) && tryCtx.Err() == nil:
 					mu.Lock()
 					if other == nil {
@@ -109,6 +112,8 @@ func FindPassword(ctx context.Context, exe, archivePath string, l Listing, passw
 		return "", ctx.Err()
 	case other != nil:
 		return "", other
+	case orData.Load():
+		return "", ErrPasswordOrData
 	}
 	return "", ErrPassword
 }

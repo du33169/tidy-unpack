@@ -23,6 +23,12 @@ import (
 // missing or wrong.
 var ErrPassword = errors.New("password required or wrong")
 
+// ErrPasswordOrData is an ErrPassword that a damaged archive causes as well:
+// 7z decoded an encrypted entry and the result failed the CRC or data check
+// ("CRC Failed in encrypted file. Wrong password?"). Formats without a
+// password check value (7z AES, RAR4) cannot tell the two apart.
+var ErrPasswordOrData = fmt.Errorf("%w, or the data is damaged", ErrPassword)
+
 // noPassword is passed when we have no password so 7z never blocks on a
 // console prompt; unencrypted archives simply ignore it.
 const noPassword = appinfo.ID + "-no-password"
@@ -30,7 +36,9 @@ const noPassword = appinfo.ID + "-no-password"
 var (
 	rePercent  = regexp.MustCompile(`^\s*(\d{1,3})%`)
 	rePassword = regexp.MustCompile(`(?i)wrong password|can ?not open encrypted archive`)
-	reVersion  = regexp.MustCompile(`7-Zip(?:\s*\(\w\))?\s+([\d.]+\S*)`)
+	// the CRC / data errors of encrypted entries: wrong password or damaged data
+	rePasswordOrData = regexp.MustCompile(`(?i)(?:crc failed|data error) in encrypted file\. wrong password\?`)
+	reVersion        = regexp.MustCompile(`7-Zip(?:\s*\(\w\))?\s+([\d.]+\S*)`)
 )
 
 // versionTimeout bounds the check: a program that does not exit on its own
