@@ -1,10 +1,13 @@
 package ui
 
 import (
+	"context"
 	"strings"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
+	"gioui.org/widget/material"
 	"github.com/ncruces/zenity"
 
 	"tidyunpack/internal/archive"
@@ -17,10 +20,15 @@ import (
 // The "General" page: the language and theme, 7-Zip, the Explorer context
 // menu and the behavior around an extraction.
 
-func (s *settings) setSevenZip(p string) {
+// sevenZipTypingDelay: a path being typed is checked once the typing pauses.
+const sevenZipTypingDelay = 400 * time.Millisecond
+
+// setSevenZip saves p as the 7z path, typed or picked, and checks it.
+func (s *settings) setSevenZip(p string, delay time.Duration) {
+	s.detectErr = ""
 	s.st.cfg.Integration.SevenZipPath = p
 	s.st.save()
-	s.st.refresh()
+	s.st.check7z(p, delay)
 }
 
 // updateGeneral handles the general page and reports whether the behavior
@@ -48,7 +56,7 @@ func (s *settings) updateGeneral(gtx C) (changed bool) {
 		}
 		if _, ok := ev.(widget.ChangeEvent); ok && s.path.Text() != c.Integration.SevenZipPath {
 			s.pathSynced = s.path.Text()
-			s.setSevenZip(s.pathSynced)
+			s.setSevenZip(s.pathSynced, sevenZipTypingDelay)
 		}
 	}
 	if s.lang.Update(gtx) {
@@ -66,15 +74,23 @@ func (s *settings) updateGeneral(gtx C) (changed bool) {
 			p, err := zenity.SelectFile(zenity.Title(T("Select 7z.exe")),
 				zenity.FileFilters{{Name: "7z.exe", Patterns: []string{"7z.exe", "7za.exe", "7zz.exe"}, CaseFold: true}})
 			if err == nil && p != "" {
-				s.st.post(func() { s.setSevenZip(p) })
+				s.st.post(func() { s.setSevenZip(p, 0) })
 			}
 		}()
 	}
-	if s.detect.Clicked(gtx) {
+	if s.detect.Clicked(gtx) && !s.detecting {
+		s.detecting, s.detectErr = true, ""
 		s.st.background(func() {
-			if d, ok := sevenzip.Detect(); ok {
-				s.st.post(func() { s.setSevenZip(d.Path) })
-			}
+			d, ver, err := sevenzip.Find(context.Background())
+			s.st.post(func() {
+				s.detecting = false
+				if err != nil {
+					s.detectErr = err.Error() // the configured path stays
+					return
+				}
+				s.st.useSevenZip(d.Path, ver)
+				s.st.save()
+			})
 		})
 	}
 	if s.menu.Update(gtx) {
@@ -85,8 +101,8 @@ func (s *settings) updateGeneral(gtx C) (changed bool) {
 			}
 		})
 	}
-	if _, _, menu := s.st.status(); !s.st.busy() {
-		s.menu.Value = menu == winx.MenuInstalled
+	if !s.st.busy() {
+		s.menu.Value = s.st.menuState() == winx.MenuInstalled
 	}
 	return changed
 }
@@ -125,16 +141,21 @@ func (s *settings) interfaceCard(gtx C, th *Theme) D {
 func (s *settings) integrationCard(gtx C, th *Theme) D {
 	return cardSections(gtx, th, T("Integration"),
 		func(gtx C) D {
-			ver, szErr, _ := s.st.status()
+			sz := s.st.sevenZip()
 			return col(gtx,
 				layout.Rigid(func(gtx C) D {
 					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
 						layout.Rigid(th.Subheading("7-Zip").Layout),
 						hgap(12),
 						layout.Flexed(1, func(gtx C) D {
-							l := th.Text(12.5, colSuccess, T("Ready · version {{.Version}}", "Version", ver))
-							if ver == "" {
-								l = th.Text(12.5, colWarn, T("Not usable")+" · "+szErr)
+							var l material.LabelStyle
+							switch {
+							case sz.checking || s.detecting:
+								l = th.Text(12.5, colMuted, T("Checking…"))
+							case sz.version != "":
+								l = th.Text(12.5, colSuccess, T("Ready · version {{.Version}}", "Version", sz.version))
+							default:
+								l = th.Text(12.5, colWarn, T("Not usable")+" · "+sz.err)
 							}
 							l.MaxLines = 1
 							l.Truncator = "…"
@@ -149,14 +170,24 @@ func (s *settings) integrationCard(gtx C, th *Theme) D {
 						hgap(8),
 						layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.browse, btnSecondary, T("Browse…")) }),
 						hgap(6),
-						layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.detect, btnSecondary, T("Detect")) }),
+						layout.Rigid(func(gtx C) D {
+							if s.detecting {
+								gtx = gtx.Disabled()
+							}
+							return th.Button(gtx, &s.detect, btnSecondary, T("Detect"))
+						}),
 					)
+				}),
+				layout.Rigid(func(gtx C) D {
+					if s.detectErr == "" {
+						return D{}
+					}
+					return layout.Inset{Top: 6}.Layout(gtx, th.Text(12, colDanger, s.detectErr).Layout)
 				}),
 			)
 		},
 		func(gtx C) D {
-			_, _, menu := s.st.status()
-			outdated := menu == winx.MenuOutdated
+			outdated := s.st.menuState() == winx.MenuOutdated
 			return col(gtx,
 				layout.Rigid(func(gtx C) D {
 					return row(gtx,

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"tidyunpack/internal/appinfo"
 	"tidyunpack/internal/i18n"
@@ -32,8 +33,13 @@ var (
 	reVersion  = regexp.MustCompile(`7-Zip(?:\s*\(\w\))?\s+([\d.]+\S*)`)
 )
 
-// Version runs 7z without arguments and returns e.g. "24.08".
-func Version(exe string) (string, error) {
+// versionTimeout bounds the check: a program that does not exit on its own
+// (e.g. the 7-Zip GUI 7zFM.exe) must not block whoever waits for it.
+const versionTimeout = time.Second
+
+// Version runs 7z without arguments and returns e.g. "24.08". It gives up
+// after versionTimeout, or when ctx is done.
+func Version(ctx context.Context, exe string) (string, error) {
 	if exe == "" {
 		return "", errors.New(i18n.T("7z path is not set"))
 	}
@@ -44,14 +50,48 @@ func Version(exe string) (string, error) {
 	if st.IsDir() {
 		return "", errors.New(i18n.T("{{.Path}} is a folder", "Path", exe))
 	}
-	cmd := exec.Command(exe)
+	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe)
 	hide(cmd)
-	out, _ := cmd.Output()
-	m := reVersion.FindSubmatch(out)
-	if m == nil {
-		return "", errors.New(i18n.T("Not a recognizable 7z executable"))
+	// a child that inherited the output pipe must not keep Output waiting
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if m := reVersion.FindSubmatch(out); m != nil {
+		return string(m[1]), nil
 	}
-	return string(m[1]), nil
+	var exit *exec.ExitError
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return "", errors.New(i18n.T("Timed out waiting for the output of 7z; select the console program 7z.exe, not 7zFM.exe or 7zG.exe"))
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err != nil && !errors.As(err, &exit):
+		return "", fmt.Errorf("%s: %w", i18n.T("Failed to start 7z"), err)
+	}
+	return "", errors.New(i18n.T("Not a recognizable 7z executable"))
+}
+
+// Find looks for a usable 7z: the candidates of Detect in order, the first
+// one Version accepts. When there is none, the error says why each
+// candidate was rejected.
+func Find(ctx context.Context) (d Detection, version string, err error) {
+	cands := Detect()
+	if len(cands) == 0 {
+		return Detection{}, "", errors.New(i18n.T("7-Zip was not found in PATH, the registry or the default install location."))
+	}
+	var why []string
+	for _, c := range cands {
+		v, err := Version(ctx, c.Path)
+		if err == nil {
+			return c, v, nil
+		}
+		if ctx.Err() != nil {
+			return Detection{}, "", ctx.Err()
+		}
+		why = append(why, fmt.Sprintf("%s (%s): %v", c.Path, i18n.T(c.Source), err))
+	}
+	return Detection{}, "", errors.New(i18n.T("No usable 7-Zip was found:") + "\n" + strings.Join(why, "\n"))
 }
 
 // Extract extracts archive into outDir. progress (0..100) may be nil.

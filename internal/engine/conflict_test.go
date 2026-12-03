@@ -93,8 +93,8 @@ func (p conflictPrompt) Conflict(req ConflictRequest) (config.Conflict, bool, bo
 // holds it) must ask, even after "apply to all", and deleting the original
 // afterwards must not remove the extracted content.
 func TestSourceConflict(t *testing.T) {
-	det, ok := sevenzip.Detect()
-	if !ok {
+	det, _, err := sevenzip.Find(context.Background())
+	if err != nil {
 		t.Skip("7-Zip not installed")
 	}
 	cases := []struct {
@@ -242,8 +242,8 @@ func TestWithin(t *testing.T) {
 // Only what this run placed counts as output: an existing archive kept by
 // "skip" must not be extracted next.
 func TestSkippedOutputNotNext(t *testing.T) {
-	det, ok := sevenzip.Detect()
-	if !ok {
+	det, _, err := sevenzip.Find(context.Background())
+	if err != nil {
 		t.Skip("7-Zip not installed")
 	}
 	cases := []struct {
@@ -295,8 +295,8 @@ func TestSkippedOutputNotNext(t *testing.T) {
 // Every conflict is asked, until the user answers with "apply to all": the
 // rest of the batch (the same Runner) then follows that answer.
 func TestConflictAlwaysAsked(t *testing.T) {
-	det, ok := sevenzip.Detect()
-	if !ok {
+	det, _, err := sevenzip.Find(context.Background())
+	if err != nil {
 		t.Skip("7-Zip not installed")
 	}
 	for _, all := range []bool{false, true} {
@@ -349,8 +349,8 @@ func (p cancelPrompt) Conflict(ConflictRequest) (config.Conflict, bool, bool) {
 // Canceled while results are placed: placing is finished, but the original
 // archive is not deleted and the run reports the cancel.
 func TestCanceledWhilePlacingKeepsArchive(t *testing.T) {
-	det, ok := sevenzip.Detect()
-	if !ok {
+	det, _, err := sevenzip.Find(context.Background())
+	if err != nil {
 		t.Skip("7-Zip not installed")
 	}
 	recycled := stubRecycle(t)

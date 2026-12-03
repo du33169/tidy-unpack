@@ -5,6 +5,7 @@ package sevenzip
 import (
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -26,15 +27,25 @@ type Detection struct {
 	Source string // i18n-marked English: "PATH", "registry", "default location"
 }
 
-// Detect looks for 7z.exe: PATH first, then the registry, then the default
-// install locations on C:.
-func Detect() (Detection, bool) {
+// Detect lists the 7z executables found, best first: PATH, then the
+// registry, then the default install locations. It only checks that the
+// files exist (Find also checks that they run).
+func Detect() []Detection {
+	var found []Detection
+	add := func(p, source string) {
+		for _, d := range found {
+			if strings.EqualFold(d.Path, p) {
+				return
+			}
+		}
+		found = append(found, Detection{p, source})
+	}
 	for _, name := range []string{"7z.exe", "7za.exe", "7zz.exe"} {
 		if p, err := exec.LookPath(name); err == nil {
 			if abs, err := filepath.Abs(p); err == nil {
 				p = abs
 			}
-			return Detection{p, "PATH"}, true
+			add(p, "PATH")
 		}
 	}
 
@@ -57,8 +68,7 @@ func Detect() (Detection, bool) {
 			if dir, _, err := k.GetStringValue(v); err == nil && dir != "" {
 				p := filepath.Join(dir, "7z.exe")
 				if fsutil.IsFile(p) {
-					k.Close()
-					return Detection{p, i18n.M("registry")}, true
+					add(p, i18n.M("registry"))
 				}
 			}
 		}
@@ -71,8 +81,8 @@ func Detect() (Detection, bool) {
 			continue
 		}
 		if p := filepath.Join(dir, "7-Zip", "7z.exe"); fsutil.IsFile(p) {
-			return Detection{p, i18n.M("default install location")}, true
+			add(p, i18n.M("default install location"))
 		}
 	}
-	return Detection{}, false
+	return found
 }

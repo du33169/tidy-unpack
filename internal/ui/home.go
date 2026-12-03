@@ -8,7 +8,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/widget"
 
-	"tidyunpack/internal/sevenzip"
 	"tidyunpack/internal/winx"
 )
 
@@ -19,9 +18,9 @@ type home struct {
 	drop    widget.Clickable
 	list    widget.List
 
-	clearTasks, detect, gotoSettings, download, addMenu widget.Clickable
-	menuErr                                             string
-	onSettings                                          func()
+	clearTasks, gotoSettings, addMenu widget.Clickable
+	menuErr                           string
+	onSettings                        func()
 }
 
 func newHome(st *state, t *tasks, onSettings func()) *home {
@@ -55,24 +54,8 @@ func (h *home) update(gtx C) {
 	if h.clearTasks.Clicked(gtx) {
 		h.tasks.clearFinished()
 	}
-	if h.detect.Clicked(gtx) {
-		h.st.background(func() {
-			d, ok := sevenzip.Detect()
-			if !ok {
-				return
-			}
-			h.st.refreshWith(d.Path)
-			h.st.post(func() {
-				h.st.cfg.Integration.SevenZipPath = d.Path
-				h.st.save()
-			})
-		})
-	}
 	if h.gotoSettings.Clicked(gtx) {
 		h.onSettings()
-	}
-	if h.download.Clicked(gtx) {
-		go winx.OpenURL(downloadURL)
 	}
 	if h.addMenu.Clicked(gtx) {
 		h.menuErr = ""
@@ -204,8 +187,8 @@ func (h *home) dropZone(gtx C, th *Theme, height int, ready bool) D {
 // statusBar is one slim line while everything is fine; actions appear only
 // when 7-Zip or the context menu needs attention.
 func (h *home) statusBar(gtx C, th *Theme) D {
-	ver, _, menu := h.st.status()
-	path := h.st.cfg.Integration.SevenZipPath
+	sz := h.st.sevenZip()
+	menu := h.st.menuState()
 	if h.st.busy() {
 		gtx = gtx.Disabled()
 	}
@@ -226,19 +209,20 @@ func (h *home) statusBar(gtx C, th *Theme) D {
 			return row(gtx, children...)
 		})
 	}
-	var sz layout.FlexChild
-	if ver != "" {
-		sz = item(true, "7-Zip "+ver)
-	} else {
+	var szItem layout.FlexChild
+	switch {
+	case sz.checking:
+		szItem = item(true, "7-Zip · "+T("Checking…"))
+	case sz.version != "":
+		szItem = item(true, "7-Zip "+sz.version)
+	default:
+		// the reason is shown in the settings, where the path is fixed
 		msg := T("7-Zip not found")
-		if path != "" {
+		if sz.path != "" {
 			msg = T("7-Zip is not usable")
 		}
-		sz = item(false, msg,
-			layout.Rigid(func(gtx C) D { return th.Button(gtx, &h.detect, btnGhost, T("Detect")) }),
-			layout.Rigid(func(gtx C) D { return th.Button(gtx, &h.gotoSettings, btnGhost, T("Set path")) }),
-			layout.Rigid(func(gtx C) D { return th.Button(gtx, &h.download, btnGhost, T("Download")) }),
-		)
+		szItem = item(false, msg,
+			layout.Rigid(func(gtx C) D { return th.Button(gtx, &h.gotoSettings, btnGhost, T("Set path")) }))
 	}
 	var cm layout.FlexChild
 	switch menu {
@@ -255,7 +239,7 @@ func (h *home) statusBar(gtx C, th *Theme) D {
 		layout.Rigid(Divider),
 		vgap(10),
 		layout.Rigid(func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, sz, hgap(24), cm)
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, szItem, hgap(24), cm)
 		}),
 		layout.Rigid(func(gtx C) D {
 			if h.menuErr == "" {

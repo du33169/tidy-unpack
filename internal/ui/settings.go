@@ -25,6 +25,8 @@ type settings struct {
 	path           widget.Editor
 	pathSynced     string
 	browse, detect widget.Clickable
+	detecting      bool
+	detectErr      string // why "Detect" found no usable 7z
 	menu           widget.Bool
 	menuErr        string
 

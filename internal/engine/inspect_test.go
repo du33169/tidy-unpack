@@ -28,8 +28,8 @@ func flatten(n *Node, prefix string, out *[]string) {
 // The preview (7z listing) must classify content exactly like the analysis
 // of the extracted files, otherwise the chosen layout would not apply.
 func TestInspectMatchesExtraction(t *testing.T) {
-	det, ok := sevenzip.Detect()
-	if !ok {
+	det, _, err := sevenzip.Find(context.Background())
+	if err != nil {
 		t.Skip("7-Zip not installed")
 	}
 	cases := []struct {
@@ -75,8 +75,8 @@ func TestInspectMatchesExtraction(t *testing.T) {
 }
 
 func TestRunPlanAppliesPreviewChoice(t *testing.T) {
-	det, ok := sevenzip.Detect()
-	if !ok {
+	det, _, err := sevenzip.Find(context.Background())
+	if err != nil {
 		t.Skip("7-Zip not installed")
 	}
 	tmp := t.TempDir()

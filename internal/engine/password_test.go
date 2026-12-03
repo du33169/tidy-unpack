@@ -47,8 +47,8 @@ var encryptedFormats = []struct {
 
 func detect7z(t *testing.T) string {
 	t.Helper()
-	det, ok := sevenzip.Detect()
-	if !ok {
+	det, _, err := sevenzip.Find(context.Background())
+	if err != nil {
 		t.Skip("7-Zip not installed")
 	}
 	return det.Path

@@ -82,16 +82,45 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 		}
 	}()
 	var wiz *wizard
+	// first run: the wizard, then the files. Otherwise the files wait for the
+	// check of the saved 7z path; if it is not usable, the task stops with
+	// the reason (the path is fixed in the main window's settings).
+	checking := false
+	var unusable *szStatus
+	var openSettings widget.Clickable
+	openErr := ""
 	if needsWizard(st) {
 		// the wizard drew itself in the frame it finished in: draw what follows
 		wiz = newWizard(st, func() { wiz = nil; start(); st.invalidate() })
 	} else {
-		start()
+		checking = true
 	}
 
 	return loop(w, th, cfg, st.drain, nil, func(gtx C) {
+		if sz := st.sevenZip(); checking && !sz.checking {
+			checking = false
+			if sz.version != "" {
+				start()
+			} else {
+				unusable = &sz
+			}
+		}
 		if wiz != nil {
 			wiz.Layout(gtx, th)
+			return
+		}
+		if unusable != nil {
+			if close.Clicked(gtx) {
+				w.Perform(system.ActionClose)
+			}
+			if openSettings.Clicked(gtx) {
+				if err := st.openMainSettings(); err != nil {
+					openErr = err.Error()
+				} else {
+					w.Perform(system.ActionClose)
+				}
+			}
+			sevenZipErrorPage(gtx, th, *unusable, openErr, &openSettings, &close)
 			return
 		}
 		// the preview is drawn under the dialogs too: jobs queued before it
@@ -124,6 +153,8 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 			return layout.UniformInset(22).Layout(gtx, func(gtx C) D {
 				title := T("Extracting {{.Current}} of {{.Total}}", "Current", min(done+1, total), "Total", total)
 				switch {
+				case checking:
+					title = T("Checking 7-Zip…")
 				case total == 0 && started:
 					title = T("Nothing to extract")
 				case finished && failed > 0:
@@ -149,6 +180,34 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 				)
 			})
 		})
+	})
+}
+
+// sevenZipErrorPage: the saved 7z path is not usable, so nothing is
+// extracted; the user fixes it in the settings of the main window.
+func sevenZipErrorPage(gtx C, th *Theme, sz szStatus, openErr string, openSettings, close *widget.Clickable) D {
+	return layout.UniformInset(22).Layout(gtx, func(gtx C) D {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx C) D { return pageTitle(gtx, th, T("7-Zip is not usable")) }),
+			vgap(16),
+			layout.Rigid(th.Text(12.5, colDanger, sz.path+": "+sz.err).Layout),
+			vgap(8),
+			layout.Rigid(th.Muted(T("Set the path of 7z.exe in the settings, then extract again.")).Layout),
+			layout.Rigid(func(gtx C) D {
+				if openErr == "" {
+					return D{}
+				}
+				return layout.Inset{Top: 8}.Layout(gtx, th.Text(12, colDanger, openErr).Layout)
+			}),
+			layout.Flexed(1, layout.Spacer{}.Layout),
+			layout.Rigid(func(gtx C) D {
+				return layout.Flex{Spacing: layout.SpaceStart}.Layout(gtx,
+					layout.Rigid(func(gtx C) D { return th.Button(gtx, close, btnSecondary, T("Close")) }),
+					hgap(8),
+					layout.Rigid(func(gtx C) D { return th.Button(gtx, openSettings, btnPrimary, T("Open settings")) }),
+				)
+			}),
+		)
 	})
 }
 

@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"context"
+	"strings"
+
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/widget"
@@ -15,54 +18,63 @@ const downloadURL = "https://www.7-zip.org/download.html"
 
 // wizard: step 0 = locate 7-Zip, step 1 = context menu.
 type wizard struct {
-	st      *state
-	step    int
-	found   string // detection source (English, translate with T)
-	path    widget.Editor
-	errMsg  string
-	menuErr string
-	menu    widget.Bool
-	working bool
+	st          *state
+	step        int
+	found       string             // source of the 7z taken (English, translate with T)
+	detected    sevenzip.Detection // the usable 7z the last detection found, if any
+	detectedVer string
+	path        widget.Editor
+	errMsg      string // why the detection or "Next" failed
+	menuErr     string
+	menu        widget.Bool
+	working     bool
 
 	browse, detect, download, next, finish, back widget.Clickable
 	onDone                                       func()
 }
 
+// newWizard opens the wizard, which looks for 7-Zip right away.
 func newWizard(st *state, onDone func()) *wizard {
 	w := &wizard{st: st, onDone: onDone}
 	w.path.SingleLine = true
 	w.menu.Value = true
-	d, ok := sevenzip.Detect() // quick: PATH, registry, two file checks
-	w.applyDetection(d, ok)
+	w.detectNow()
 	return w
 }
 
-// needsWizard reports whether 7-Zip is not configured / not usable.
-func needsWizard(st *state) bool { return !st.sevenZipOK() }
+// needsWizard reports whether this is the first run: no 7z path saved. A
+// saved path that is not usable is only reported (fixed in the settings).
+func needsWizard(st *state) bool { return st.cfg.Integration.SevenZipPath == "" }
 
-// applyDetection runs on the UI goroutine.
-func (w *wizard) applyDetection(d sevenzip.Detection, ok bool) {
-	if ok {
-		w.st.cfg.Integration.SevenZipPath = d.Path
-		w.found, w.errMsg = d.Source, ""
-		w.path.SetText(d.Path)
-		w.st.refreshWith(d.Path)
-		if w.st.sevenZipOK() {
-			w.step = 1 // found: go straight to the next step
-			return
-		}
+// detectNow looks for a usable 7z in the background.
+func (w *wizard) detectNow() {
+	w.working, w.errMsg = true, ""
+	w.st.background(func() {
+		d, ver, err := sevenzip.Find(context.Background())
+		w.st.post(func() { w.working = false; w.applyDetection(d, ver, err) })
+	})
+}
+
+// applyDetection runs on the UI goroutine. A usable 7z is put in the field,
+// and taken at once if no path was chosen yet; after "Use another 7-Zip" the
+// chosen one is replaced only when the user confirms with "Next".
+func (w *wizard) applyDetection(d sevenzip.Detection, ver string, err error) {
+	if err != nil {
+		w.detected, w.detectedVer, w.errMsg = sevenzip.Detection{}, "", err.Error()
+		return
 	}
-	w.found = ""
-	w.errMsg = T("7-Zip was not found in PATH, the registry or the default install location.")
+	w.detected, w.detectedVer = d, ver
+	w.path.SetText(d.Path)
+	if w.st.cfg.Integration.SevenZipPath == "" {
+		w.st.useSevenZip(d.Path, ver)
+		w.found = d.Source
+		w.step = 1
+	}
 }
 
 func (w *wizard) Layout(gtx C, th *Theme) D {
 	if w.detect.Clicked(gtx) && !w.working {
-		w.working = true
-		w.st.background(func() {
-			d, ok := sevenzip.Detect()
-			w.st.post(func() { w.working = false; w.applyDetection(d, ok) })
-		})
+		w.detectNow()
 	}
 	if w.download.Clicked(gtx) {
 		go winx.OpenURL(downloadURL)
@@ -78,18 +90,20 @@ func (w *wizard) Layout(gtx C, th *Theme) D {
 	}
 	if w.next.Clicked(gtx) && !w.working {
 		p := w.path.Text()
-		w.working = true
+		w.working, w.errMsg = true, ""
 		w.st.background(func() {
-			_, err := sevenzip.Version(p)
-			w.st.refreshWith(p)
+			ver, err := sevenzip.Version(context.Background(), p)
 			w.st.post(func() {
 				w.working = false
 				if err != nil {
 					w.errMsg = T("Not a usable 7z executable:") + " " + err.Error()
 					return
 				}
-				w.st.cfg.Integration.SevenZipPath = p
-				w.found, w.errMsg = M("selected manually"), ""
+				w.st.useSevenZip(p, ver)
+				w.found = M("selected manually")
+				if strings.EqualFold(p, w.detected.Path) {
+					w.found = w.detected.Source
+				}
 				w.step = 1
 			})
 		})
@@ -181,10 +195,30 @@ func (w *wizard) steps(gtx C, th *Theme) D {
 }
 
 func (w *wizard) step0(gtx C, th *Theme) D {
+	heading := T("7-Zip not found")
+	if w.st.sevenZipOK() { // back from step 1
+		heading = T("Use another 7-Zip")
+	}
 	return col(gtx,
-		layout.Rigid(th.Heading(T("7-Zip not found")).Layout),
+		layout.Rigid(th.Heading(heading).Layout),
 		vgap(6),
-		layout.Rigid(th.Muted(w.errMsg+" "+T("Point to 7z.exe, or install 7-Zip first.")).Layout),
+		layout.Rigid(func(gtx C) D {
+			switch {
+			case w.working:
+				return th.Muted(T("Checking…")).Layout(gtx)
+			case w.errMsg != "":
+				return th.Muted(w.errMsg + "\n" + T("Point to 7z.exe, or install 7-Zip first.")).Layout(gtx)
+			case w.detected.Path != "":
+				return col(gtx,
+					layout.Rigid(func(gtx C) D {
+						return th.Status(gtx, true, T("7-Zip {{.Version}} found", "Version", w.detectedVer))
+					}),
+					vgap(4),
+					layout.Rigid(th.Small(w.detected.Path+"  ·  "+T("Source: {{.Source}}", "Source", T(w.detected.Source))).Layout),
+				)
+			}
+			return th.Muted(T("Point to 7z.exe, or install 7-Zip first.")).Layout(gtx)
+		}),
 		vgap(14),
 		layout.Rigid(func(gtx C) D {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
@@ -211,7 +245,7 @@ func (w *wizard) step0(gtx C, th *Theme) D {
 }
 
 func (w *wizard) step1(gtx C, th *Theme) D {
-	ver, _, _ := w.st.status()
+	ver := w.st.sevenZip().version
 	return col(gtx,
 		layout.Rigid(func(gtx C) D { return th.Status(gtx, true, T("7-Zip {{.Version}} found", "Version", ver)) }),
 		vgap(4),

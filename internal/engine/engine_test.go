@@ -231,8 +231,8 @@ func (noPrompt) Conflict(ConflictRequest) (config.Conflict, bool, bool) { return
 
 // End-to-end with a real 7-Zip (skipped when not installed).
 func TestRunEndToEnd(t *testing.T) {
-	det, ok := sevenzip.Detect()
-	if !ok {
+	det, _, err := sevenzip.Find(context.Background())
+	if err != nil {
 		t.Skip("7-Zip not installed")
 	}
 	type tc struct {
@@ -338,8 +338,8 @@ func (p pwPrompt) Password(PasswordRequest) (string, bool, bool) {
 }
 
 func TestPasswordRetry(t *testing.T) {
-	det, ok := sevenzip.Detect()
-	if !ok {
+	det, _, err := sevenzip.Find(context.Background())
+	if err != nil {
 		t.Skip("7-Zip not installed")
 	}
 	for _, ext := range []string{".7z", ".zip"} {
@@ -374,8 +374,8 @@ func TestPasswordRetry(t *testing.T) {
 // Continuous extraction is not done by a run: a single archive placed
 // directly in the destination is reported in Result.Next for a new run.
 func TestResultNext(t *testing.T) {
-	det, ok := sevenzip.Detect()
-	if !ok {
+	det, _, err := sevenzip.Find(context.Background())
+	if err != nil {
 		t.Skip("7-Zip not installed")
 	}
 	cases := []struct {
@@ -425,8 +425,8 @@ func TestResultNext(t *testing.T) {
 
 // The preview's checkbox (Plan.Continue) overrides Config.Behavior.ExtractNestedArchives.
 func TestPlanContinueOverrides(t *testing.T) {
-	det, ok := sevenzip.Detect()
-	if !ok {
+	det, _, err := sevenzip.Find(context.Background())
+	if err != nil {
 		t.Skip("7-Zip not installed")
 	}
 	for _, c := range []struct{ auto, cont bool }{{true, false}, {false, true}} {

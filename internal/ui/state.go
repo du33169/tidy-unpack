@@ -1,11 +1,15 @@
 package ui
 
 import (
+	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"gioui.org/app"
 
@@ -32,11 +36,12 @@ type state struct {
 	// the main window owns the settings
 	task bool
 
-	mu        sync.Mutex
-	szVersion string
-	szErr     string
-	menu      winx.MenuState
-	saveErr   string
+	mu       sync.Mutex
+	sz       szStatus           // the last check of a 7z path
+	szGen    uint64             // bumped by each check: a superseded one is dropped
+	szCancel context.CancelFunc // stops the running check
+	menu     winx.MenuState
+	saveErr  string
 
 	pending atomic.Int32 // running background operations
 	drag    atomic.Int32 // number of files dragged over the window, 0 = none
@@ -50,11 +55,26 @@ func newState(cfg *config.Config, w *app.Window) *state {
 		exe = p
 	}
 	s := &state{cfg: cfg, exe: exe, win: w, posted: make(chan func(), 64)}
-	s.refreshWith(cfg.Integration.SevenZipPath)
+	s.refreshMenu()
+	// the window opens at once; it shows the check of the saved path
+	if p := cfg.Integration.SevenZipPath; p != "" {
+		s.check7z(p, 0)
+	}
 	return s
 }
 
-func (s *state) invalidate() { s.win.Invalidate() }
+// szStatus is the result of checking the 7z executable at path.
+type szStatus struct {
+	path, version, err string
+	checking           bool
+}
+
+// invalidate redraws the window (none in some tests).
+func (s *state) invalidate() {
+	if s.win != nil {
+		s.win.Invalidate()
+	}
+}
 
 // post schedules f to run on the UI goroutine (before the next frame).
 // Counted in queued until it has run: what the poster did before posting
@@ -99,38 +119,97 @@ func (s *state) background(f func()) {
 	}()
 }
 
-// refreshWith re-checks the 7-Zip and context-menu status (blocking).
-func (s *state) refreshWith(sevenZip string) {
-	v, err := sevenzip.Version(sevenZip)
+// refreshMenu re-checks the context-menu status (blocking).
+func (s *state) refreshMenu() {
 	menu := winx.ContextMenuState(s.exe)
 	if menu == winx.MenuInstalled && winx.ContextMenuLabelsStale() {
 		// labels are written at install time: keep them in sync silently
 		winx.InstallContextMenu(s.exe)
 	}
 	s.mu.Lock()
-	s.szVersion, s.szErr = v, ""
-	if err != nil {
-		s.szErr = err.Error()
-	}
 	s.menu = menu
 	s.mu.Unlock()
 }
 
-// refresh re-checks the status in the background.
-func (s *state) refresh() {
-	p := s.cfg.Integration.SevenZipPath
-	s.background(func() { s.refreshWith(p) })
+// check7z checks the 7z executable at p in the background, after delay (to
+// let typing settle). It supersedes the check running: only the result of
+// the latest one is kept.
+func (s *state) check7z(p string, delay time.Duration) {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.mu.Lock()
+	if s.szCancel != nil {
+		s.szCancel()
+	}
+	s.szGen++
+	gen := s.szGen
+	s.szCancel = cancel
+	s.sz = szStatus{path: p, checking: true}
+	s.mu.Unlock()
+	go func() {
+		defer cancel()
+		if delay > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+		}
+		v, err := sevenzip.Version(ctx, p)
+		s.mu.Lock()
+		if s.szGen == gen {
+			s.sz = szStatus{path: p, version: v}
+			if err != nil {
+				s.sz.err = err.Error()
+			}
+			s.szCancel = nil
+		}
+		s.mu.Unlock()
+		s.invalidate()
+	}()
 }
 
-func (s *state) status() (version, errMsg string, menu winx.MenuState) {
+// useSevenZip sets p as the 7z path, with the version its caller just
+// checked (not saved: see save / update).
+func (s *state) useSevenZip(p, version string) {
+	s.cfg.Integration.SevenZipPath = p
+	s.mu.Lock()
+	if s.szCancel != nil {
+		s.szCancel()
+		s.szCancel = nil
+	}
+	s.szGen++
+	s.sz = szStatus{path: p, version: version}
+	s.mu.Unlock()
+}
+
+// sevenZip is the status of the configured 7z path. Called on the UI
+// goroutine (it reads cfg).
+func (s *state) sevenZip() szStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.szVersion, s.szErr, s.menu
+	if s.sz.path != s.cfg.Integration.SevenZipPath {
+		return szStatus{path: s.cfg.Integration.SevenZipPath} // never checked
+	}
+	return s.sz
 }
 
-func (s *state) sevenZipOK() bool {
-	v, _, _ := s.status()
-	return v != ""
+func (s *state) sevenZipOK() bool { return s.sevenZip().version != "" }
+
+// menuState is the status of the Explorer context menu.
+func (s *state) menuState() winx.MenuState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.menu
+}
+
+// openMainSettings starts the main window on its settings page (or brings
+// the running one there), for the settings file of this window.
+func (s *state) openMainSettings() error {
+	cmd := exec.Command(s.exe, "--settings", "--config", s.cfg.Path())
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("%s %w", T("Could not open the settings:"), err)
+	}
+	return cmd.Process.Release()
 }
 
 // save writes the whole settings (main window).
@@ -174,7 +253,6 @@ func (s *state) addPassword(pw string) {
 // setMenu installs / removes the context menu in the background; done (may
 // be nil) receives the error on the background goroutine.
 func (s *state) setMenu(on bool, done func(error)) {
-	p := s.cfg.Integration.SevenZipPath
 	s.background(func() {
 		var err error
 		if on {
@@ -182,7 +260,7 @@ func (s *state) setMenu(on bool, done func(error)) {
 		} else {
 			err = winx.UninstallContextMenu()
 		}
-		s.refreshWith(p)
+		s.refreshMenu()
 		if done != nil {
 			done(err)
 		}
@@ -203,7 +281,7 @@ func (s *state) setLanguage(code string) {
 	s.cfg.UI.Language = code
 	s.save()
 	i18n.Set(code)
-	if _, _, menu := s.status(); menu == winx.MenuInstalled {
+	if s.menuState() == winx.MenuInstalled {
 		s.setMenu(true, nil)
 	}
 	s.invalidate()

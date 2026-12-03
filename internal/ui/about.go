@@ -103,7 +103,7 @@ func (a *about) update(gtx C) {
 
 func (a *about) Layout(gtx C, th *Theme) D {
 	a.update(gtx)
-	ver, _, _ := a.st.status()
+	ver := a.st.sevenZip().version
 	sections := []layout.Widget{
 		// header
 		func(gtx C) D {
