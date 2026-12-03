@@ -21,6 +21,7 @@ type settings struct {
 
 	// general
 	lang           widget.Enum
+	theme          widget.Enum
 	path           widget.Editor
 	pathSynced     string
 	browse, detect widget.Clickable
@@ -68,7 +69,7 @@ func (p settingsPage) subtitle() string {
 	case pagePasswords:
 		return T("Passwords tried or offered when an archive is encrypted.")
 	}
-	return T("Language, 7-Zip integration and what happens around an extraction.")
+	return T("Language, theme, 7-Zip integration and what happens around an extraction.")
 }
 
 func newSettings(st *state) *settings {
@@ -89,6 +90,7 @@ func (s *settings) load() {
 	if s.lang.Value == "" {
 		s.lang.Value = "system"
 	}
+	s.theme.Value = string(c.UI.Theme)
 	s.path.SetText(c.Integration.SevenZipPath)
 	s.pathSynced = c.Integration.SevenZipPath
 	s.rule.Value = string(c.Rule.Global)
@@ -130,7 +132,7 @@ func (s *settings) cards(th *Theme, page settingsPage) []layout.Widget {
 		}
 	default:
 		return []layout.Widget{
-			func(gtx C) D { return s.languageCard(gtx, th) },
+			func(gtx C) D { return s.interfaceCard(gtx, th) },
 			func(gtx C) D { return s.integrationCard(gtx, th) },
 			func(gtx C) D { return s.behaviorCard(gtx, th) },
 		}

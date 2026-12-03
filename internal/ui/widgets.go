@@ -84,7 +84,7 @@ func (t *Theme) Button(gtx C, clk *widget.Clickable, kind btnKind, label string)
 		hover := clk.Hovered() && enabled
 		switch kind {
 		case btnPrimary:
-			bg, fg = colAccent, colSurface
+			bg, fg = colAccent, colOnAccent
 			if hover {
 				bg = colAccentHi
 			}
@@ -96,7 +96,7 @@ func (t *Theme) Button(gtx C, clk *widget.Clickable, kind btnKind, label string)
 		case btnSecondary:
 			bg, fg, border = colSurface, colText, colBorderHi
 			if hover {
-				bg = rgb(0xF2F4F7)
+				bg = colHover
 			}
 		case btnGhost:
 			fg = colAccent
@@ -107,8 +107,8 @@ func (t *Theme) Button(gtx C, clk *widget.Clickable, kind btnKind, label string)
 		if !enabled {
 			fg = colFaint
 			if kind == btnPrimary {
-				bg = rgb(0xD5DAE2)
-				fg = colSurface
+				bg = colDisabledBg
+				fg = colOnAccent
 			}
 		}
 		return layout.Background{}.Layout(gtx,
@@ -148,7 +148,7 @@ func (t *Theme) NavItem(gtx C, clk *widget.Clickable, ic *widget.Icon, label str
 		if selected {
 			bg, fg = colSurface, colText
 		} else if clk.Hovered() {
-			bg = rgb(0xE5E8EC)
+			bg = colNavHover
 		}
 		return surface(gtx, bg, color.NRGBA{}, 8, layout.Inset{Top: 9, Bottom: 9, Left: 12, Right: 12}, func(gtx C) D {
 			icCol := fg
@@ -266,7 +266,7 @@ func checkMark(gtx C, checked, enabled, hover bool) D {
 		g := gtx
 		g.Constraints = layout.Exact(image.Pt(s-2*in, s-2*in))
 		st := offset(gtx, in, in)
-		icCheck.Layout(g, colSurface)
+		icCheck.Layout(g, colOnAccent)
 		st.Pop()
 	} else {
 		fillRRect(gtx, sz, r, colSurface)

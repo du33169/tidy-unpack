@@ -44,10 +44,22 @@ func paintBg(gtx C) {
 	paint.Fill(gtx.Ops, colBg)
 }
 
-// loop runs a window event loop with the given frame function.
-func loop(w *app.Window, drain func(), onHWND func(uintptr), frame func(gtx C)) error {
+// loop runs a window event loop with the given frame function. The palette
+// of th follows the theme setting of cfg (and the system, see
+// watchSystemTheme), the title bar included.
+func loop(w *app.Window, th *Theme, cfg *config.Config, drain func(), onHWND func(uintptr), frame func(gtx C)) error {
 	var ops op.Ops
 	var hwnd uintptr
+	// The colors are set right away: at Win32ViewEvent the window is shown
+	// and active already, and its thread waits for us; it activates it again
+	// after, which does not repaint the title bar. The repaint needs the
+	// window thread: like onHWND, not synchronously.
+	titleBar := func(hwnd uintptr, dark bool) {
+		winx.SetDarkTitleBar(hwnd, dark)
+		go w.Run(func() { winx.RepaintTitleBar(hwnd) })
+	}
+	watchSystemTheme(w.Invalidate)
+	th.sync(cfg.UI.Theme) // the system mode may have been read just now
 	for {
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
@@ -58,6 +70,7 @@ func loop(w *app.Window, drain func(), onHWND func(uintptr), frame func(gtx C)) 
 		case app.Win32ViewEvent:
 			if e.Valid() {
 				hwnd = e.HWND
+				titleBar(hwnd, th.dark)
 				if onHWND != nil {
 					// Must not run synchronously: Gio's window thread is blocked until
 					// we return to w.Event(), while drop registration needs that thread
@@ -67,10 +80,13 @@ func loop(w *app.Window, drain func(), onHWND func(uintptr), frame func(gtx C)) 
 			}
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
-			paintBg(gtx)
 			if drain != nil {
 				drain()
 			}
+			if th.sync(cfg.UI.Theme) && hwnd != 0 {
+				titleBar(hwnd, th.dark)
+			}
+			paintBg(gtx)
 			frame(gtx)
 			e.Frame(gtx.Ops)
 		}
@@ -154,7 +170,7 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 	drops := make(chan []string, 8)
 	activations := make(chan bool, 4) // another start of the main window: open the settings?
 	defer m.tasks.shutdown()
-	return loop(w, m.st.drain,
+	return loop(w, m.th, cfg, m.st.drain,
 		func(hwnd uintptr) {
 			winx.OnActivate(hwnd, config.Key(cfg.Path()), func(settings bool) {
 				select {

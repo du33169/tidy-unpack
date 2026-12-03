@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -19,6 +20,9 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"golang.org/x/sys/windows"
+
+	"tidyunpack/internal/config"
+	"tidyunpack/internal/winx"
 )
 
 type (
@@ -26,29 +30,93 @@ type (
 	D = layout.Dimensions
 )
 
-// Palette — a calm, low-contrast light theme with one accent colour.
+// palette is a calm, low-contrast color scheme with one accent color.
+type palette struct {
+	bg, surface, rail, border, borderHi     color.NRGBA
+	text, muted, faint                      color.NRGBA
+	accent, accentHi, accentSoft, onAccent  color.NRGBA
+	success, successBg, warn, warnBg        color.NRGBA
+	danger, dangerBg, scrim, folder, subtle color.NRGBA
+	hover, navHover, disabledBg             color.NRGBA
+}
+
+var lightPalette = palette{
+	bg:         rgb(0xF6F7F9),
+	surface:    rgb(0xFFFFFF),
+	rail:       rgb(0xEEF0F3),
+	border:     rgb(0xE2E5EA),
+	borderHi:   rgb(0xC9CED6),
+	text:       rgb(0x1F2329),
+	muted:      rgb(0x6B7280),
+	faint:      rgb(0x9AA1AC),
+	accent:     rgb(0x3A6FE0),
+	accentHi:   rgb(0x2F5FCB),
+	accentSoft: rgb(0xE9F0FD),
+	onAccent:   rgb(0xFFFFFF),
+	success:    rgb(0x1E9A56),
+	successBg:  rgb(0xE7F5EC),
+	warn:       rgb(0xB7750C),
+	warnBg:     rgb(0xFCF3E2),
+	danger:     rgb(0xCF3F3F),
+	dangerBg:   rgb(0xFBEBEB),
+	scrim:      color.NRGBA{A: 0x55},
+	folder:     rgb(0xE0A93B),
+	subtle:     rgb(0xFAFBFC),
+	hover:      rgb(0xF2F4F7),
+	navHover:   rgb(0xE5E8EC),
+	disabledBg: rgb(0xD5DAE2),
+}
+
+// darkPalette mirrors lightPalette: the rail is darker than the page, the
+// cards lighter; the soft tints become dim versions of their color.
+var darkPalette = palette{
+	bg:         rgb(0x1B1D21),
+	surface:    rgb(0x25282D),
+	rail:       rgb(0x151719),
+	border:     rgb(0x33373D),
+	borderHi:   rgb(0x4A4F57),
+	text:       rgb(0xE6E8EB),
+	muted:      rgb(0xA1A7B0),
+	faint:      rgb(0x6E757F),
+	accent:     rgb(0x5B8DEF),
+	accentHi:   rgb(0x7AA3F3),
+	accentSoft: rgb(0x22324F),
+	onAccent:   rgb(0xFFFFFF),
+	success:    rgb(0x3DBE78),
+	successBg:  rgb(0x183526),
+	warn:       rgb(0xE3A63F),
+	warnBg:     rgb(0x3A2F18),
+	danger:     rgb(0xEF6B6B),
+	dangerBg:   rgb(0x3E2123),
+	scrim:      color.NRGBA{A: 0x99},
+	folder:     rgb(0xE0A93B),
+	subtle:     rgb(0x202327),
+	hover:      rgb(0x2E3238),
+	navHover:   rgb(0x1F2226),
+	disabledBg: rgb(0x3A3F46),
+}
+
+// The colors of the current palette, set by applyPalette. A process has a
+// single window, so they are global.
 var (
-	colBg         = rgb(0xF6F7F9)
-	colSurface    = rgb(0xFFFFFF)
-	colRail       = rgb(0xEEF0F3)
-	colBorder     = rgb(0xE2E5EA)
-	colBorderHi   = rgb(0xC9CED6)
-	colText       = rgb(0x1F2329)
-	colMuted      = rgb(0x6B7280)
-	colFaint      = rgb(0x9AA1AC)
-	colAccent     = rgb(0x3A6FE0)
-	colAccentHi   = rgb(0x2F5FCB)
-	colAccentSoft = rgb(0xE9F0FD)
-	colSuccess    = rgb(0x1E9A56)
-	colSuccessBg  = rgb(0xE7F5EC)
-	colWarn       = rgb(0xB7750C)
-	colWarnBg     = rgb(0xFCF3E2)
-	colDanger     = rgb(0xCF3F3F)
-	colDangerBg   = rgb(0xFBEBEB)
-	colScrim      = color.NRGBA{A: 0x55}
-	colFolder     = rgb(0xE0A93B)
-	colSubtle     = rgb(0xFAFBFC)
+	colBg, colSurface, colRail, colBorder, colBorderHi color.NRGBA
+	colText, colMuted, colFaint                        color.NRGBA
+	colAccent, colAccentHi, colAccentSoft, colOnAccent color.NRGBA
+	colSuccess, colSuccessBg, colWarn, colWarnBg       color.NRGBA
+	colDanger, colDangerBg, colScrim, colFolder        color.NRGBA
+	colSubtle, colHover, colNavHover, colDisabledBg    color.NRGBA
 )
+
+func init() { applyPalette(&lightPalette) }
+
+func applyPalette(p *palette) {
+	colBg, colSurface, colRail, colBorder, colBorderHi = p.bg, p.surface, p.rail, p.border, p.borderHi
+	colText, colMuted, colFaint = p.text, p.muted, p.faint
+	colAccent, colAccentHi, colAccentSoft, colOnAccent = p.accent, p.accentHi, p.accentSoft, p.onAccent
+	colSuccess, colSuccessBg, colWarn, colWarnBg = p.success, p.successBg, p.warn, p.warnBg
+	colDanger, colDangerBg, colScrim, colFolder = p.danger, p.dangerBg, p.scrim, p.folder
+	colSubtle, colHover, colNavHover, colDisabledBg = p.subtle, p.hover, p.navHover, p.disabledBg
+}
 
 func rgb(c uint32) color.NRGBA {
 	return color.NRGBA{R: uint8(c >> 16), G: uint8(c >> 8), B: uint8(c), A: 0xFF}
@@ -57,8 +125,35 @@ func rgb(c uint32) color.NRGBA {
 // Theme wraps material.Theme with our helpers.
 type Theme struct {
 	*material.Theme
+	dark bool // the dark palette is applied
 }
 
+// systemDark is the app mode of Windows, kept up to date by watchSystemTheme.
+var systemDark atomic.Bool
+
+// watchSystemTheme follows the app mode of Windows; inv redraws the window,
+// which then applies the mode when the theme follows the system.
+func watchSystemTheme(inv func()) {
+	systemDark.Store(winx.AppsUseDarkTheme())
+	winx.WatchAppsTheme(func(dark bool) {
+		systemDark.Store(dark)
+		inv()
+	})
+}
+
+// isDark resolves a theme setting to the palette it uses.
+func isDark(t config.Theme) bool {
+	switch t {
+	case config.ThemeLight:
+		return false
+	case config.ThemeDark:
+		return true
+	}
+	return systemDark.Load()
+}
+
+// NewTheme returns a theme with the light palette; the window loop applies
+// the theme setting (see sync).
 func NewTheme() *Theme {
 	th := material.NewTheme()
 	faces, ok := loadFonts()
@@ -68,9 +163,30 @@ func NewTheme() *Theme {
 	} else {
 		th.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
 	}
-	th.Palette = material.Palette{Bg: colBg, Fg: colText, ContrastBg: colAccent, ContrastFg: colSurface}
 	th.TextSize = 14
-	return &Theme{th}
+	res := &Theme{Theme: th}
+	res.setDark(false)
+	return res
+}
+
+// sync applies the palette of setting t and reports whether it changed.
+func (t *Theme) sync(setting config.Theme) bool {
+	dark := isDark(setting)
+	if dark == t.dark {
+		return false
+	}
+	t.setDark(dark)
+	return true
+}
+
+func (t *Theme) setDark(dark bool) {
+	t.dark = dark
+	if dark {
+		applyPalette(&darkPalette)
+	} else {
+		applyPalette(&lightPalette)
+	}
+	t.Palette = material.Palette{Bg: colBg, Fg: colText, ContrastBg: colAccent, ContrastFg: colOnAccent}
 }
 
 // loadFonts loads Microsoft YaHei (CJK) from the Windows font folder.

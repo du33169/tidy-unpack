@@ -189,6 +189,14 @@ func (s *state) setMenu(on bool, done func(error)) {
 	})
 }
 
+// setTheme switches the color theme; the window loop applies it in the next
+// frame.
+func (s *state) setTheme(t config.Theme) {
+	s.cfg.UI.Theme = t
+	s.save()
+	s.invalidate()
+}
+
 // setLanguage switches the UI language, and re-registers the context menu so
 // its labels follow.
 func (s *state) setLanguage(code string) {

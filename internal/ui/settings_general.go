@@ -8,13 +8,14 @@ import (
 	"github.com/ncruces/zenity"
 
 	"tidyunpack/internal/archive"
+	"tidyunpack/internal/config"
 	"tidyunpack/internal/i18n"
 	"tidyunpack/internal/sevenzip"
 	"tidyunpack/internal/winx"
 )
 
-// The "General" page: the language, 7-Zip, the Explorer context menu and the
-// behavior around an extraction.
+// The "General" page: the language and theme, 7-Zip, the Explorer context
+// menu and the behavior around an extraction.
 
 func (s *settings) setSevenZip(p string) {
 	s.st.cfg.Integration.SevenZipPath = p
@@ -24,7 +25,7 @@ func (s *settings) setSevenZip(p string) {
 
 // updateGeneral handles the general page and reports whether the behavior
 // settings were changed. The others are saved by the calls that apply them
-// (language, 7-Zip path, context menu).
+// (language, theme, 7-Zip path, context menu).
 func (s *settings) updateGeneral(gtx C) (changed bool) {
 	c := s.st.cfg
 	if s.del.Update(gtx) {
@@ -57,6 +58,9 @@ func (s *settings) updateGeneral(gtx C) (changed bool) {
 		}
 		s.st.setLanguage(code)
 	}
+	if s.theme.Update(gtx) {
+		s.st.setTheme(config.Theme(s.theme.Value))
+	}
 	if s.browse.Clicked(gtx) {
 		go func() {
 			p, err := zenity.SelectFile(zenity.Title(T("Select 7z.exe")),
@@ -87,15 +91,34 @@ func (s *settings) updateGeneral(gtx C) (changed bool) {
 	return changed
 }
 
-// languageCard: the language of the interface.
-func (s *settings) languageCard(gtx C, th *Theme) D {
-	return Card(gtx, func(gtx C) D {
-		segs := []segment{{"system", T("System")}}
-		for _, l := range i18n.Languages {
-			segs = append(segs, segment{l.Code, l.Native})
-		}
-		return th.SegmentedRow(gtx, th.Heading(T("Language")).Layout, &s.lang, segs, "")
-	})
+// themeChoices are the options of the theme setting, in display order.
+var themeChoices = []struct {
+	t     config.Theme
+	label string
+}{
+	{config.ThemeSystem, M("System")},
+	{config.ThemeLight, M("Light")},
+	{config.ThemeDark, M("Dark")},
+}
+
+// interfaceCard: the language and the theme of the interface.
+func (s *settings) interfaceCard(gtx C, th *Theme) D {
+	return cardSections(gtx, th, "",
+		func(gtx C) D {
+			segs := []segment{{"system", T("System")}}
+			for _, l := range i18n.Languages {
+				segs = append(segs, segment{l.Code, l.Native})
+			}
+			return th.SegmentedRow(gtx, th.Heading(T("Language")).Layout, &s.lang, segs, "")
+		},
+		func(gtx C) D {
+			segs := make([]segment, len(themeChoices))
+			for i, c := range themeChoices {
+				segs[i] = segment{string(c.t), T(c.label)}
+			}
+			return th.SegmentedRow(gtx, th.Heading(T("Theme")).Layout, &s.theme, segs, "")
+		},
+	)
 }
 
 // integrationCard: 7-Zip and the Explorer context menu.

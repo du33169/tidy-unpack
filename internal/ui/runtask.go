@@ -89,7 +89,7 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 		start()
 	}
 
-	return loop(w, st.drain, nil, func(gtx C) {
+	return loop(w, th, cfg, st.drain, nil, func(gtx C) {
 		if wiz != nil {
 			wiz.Layout(gtx, th)
 			return

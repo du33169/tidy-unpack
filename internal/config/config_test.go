@@ -24,7 +24,8 @@ func TestSaveLoadNestedLayout(t *testing.T) {
 	want := `{
   "version": 1,
   "ui": {
-    "language": ""
+    "language": "",
+    "theme": "system"
   },
   "integration": {
     "sevenZipPath": "C:\\Program Files\\7-Zip\\7z.exe"
@@ -101,6 +102,26 @@ func TestPasswordBookNormalize(t *testing.T) {
 		if c.normalize(); c.PasswordBook.Mode != want {
 			t.Errorf("mode %q: got %q", in, c.PasswordBook.Mode)
 		}
+	}
+}
+
+// The theme follows the system unless set to one of the known themes; a file
+// from before the setting follows the system too.
+func TestThemeNormalize(t *testing.T) {
+	c := Default()
+	for in, want := range map[Theme]Theme{"": ThemeSystem, "blue": ThemeSystem,
+		ThemeSystem: ThemeSystem, ThemeLight: ThemeLight, ThemeDark: ThemeDark} {
+		c.UI.Theme = in
+		if c.normalize(); c.UI.Theme != want {
+			t.Errorf("theme %q: got %q", in, c.UI.Theme)
+		}
+	}
+	p := filepath.Join(t.TempDir(), FileName)
+	if err := os.WriteFile(p, []byte(`{"version": 1, "ui": {"language": "zh"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := Load(p); err != nil || l.UI.Theme != ThemeSystem {
+		t.Fatalf("got %q, %v", l.UI.Theme, err)
 	}
 }
 

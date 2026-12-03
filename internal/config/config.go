@@ -214,7 +214,20 @@ type Config struct {
 // UISettings are the interface preferences.
 type UISettings struct {
 	Language string `json:"language"` // "" = follow system, "en", "zh"
+	Theme    Theme  `json:"theme"`
 }
+
+// Theme is the color scheme of the interface.
+type Theme string
+
+const (
+	ThemeSystem Theme = "system" // follow the Windows app mode (light / dark)
+	ThemeLight  Theme = "light"
+	ThemeDark   Theme = "dark"
+)
+
+// Themes lists every valid Theme, in display order.
+var Themes = []Theme{ThemeSystem, ThemeLight, ThemeDark}
 
 // IntegrationSettings describe external tools.
 type IntegrationSettings struct {
@@ -283,6 +296,7 @@ const MaxPasswordConcurrency = 64
 func Default() *Config {
 	return &Config{
 		Version: Version,
+		UI:      UISettings{Theme: ThemeSystem},
 		Behavior: BehaviorSettings{
 			ExtractNestedArchives: true,
 		},
@@ -449,6 +463,7 @@ func (c *Config) normalize() {
 	if !slices.ContainsFunc(i18n.Languages, func(l i18n.Language) bool { return l.Code == c.UI.Language }) {
 		c.UI.Language = "" // follow the system
 	}
+	c.UI.Theme = oneOf(c.UI.Theme, d.UI.Theme, Themes)
 	for _, s := range []Shape{ShapeSingleFile, ShapeSingleDir, ShapeNested, ShapeMultiple} {
 		a := c.ShapeAction(s)
 		*a = oneOf(*a, DefaultAction(s), ActionsFor(s))
