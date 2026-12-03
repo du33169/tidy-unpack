@@ -39,26 +39,36 @@ func testSettings(t *testing.T, passwords ...string) (*settings, string) {
 }
 
 // The password book card edits and saves the settings (through Gio's input
-// router, no real input).
+// router, no real input). A typed text is applied only when committed.
 func TestPasswordBookCard(t *testing.T) {
 	s, path := testSettings(t)
 	th := NewTheme()
 	var r input.Router
 	var ops op.Ops
-	frame := func(focus any) {
+	frame := func(focus *key.FocusCmd) {
 		ops.Reset()
 		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
 			Constraints: layout.Exact(image.Pt(700, 2000)), Now: time.Now()}
 		s.Layout(gtx, th, pagePasswords)
 		if focus != nil {
-			gtx.Execute(key.FocusCmd{Tag: focus})
+			gtx.Execute(*focus)
 		}
 		r.Frame(&ops)
 	}
-	typeIn := func(tag any, text string) {
-		frame(tag)
+	typeIn := func(tag *commitField, text string) {
+		frame(&key.FocusCmd{Tag: &tag.ed})
 		frame(nil)
 		r.Queue(key.EditEvent{Range: key.Range{Start: 0, End: 1 << 20}, Text: text})
+		frame(nil)
+		frame(nil)
+	}
+	leave := func() { // commits the field
+		frame(&key.FocusCmd{})
+		frame(nil)
+		frame(nil)
+	}
+	enter := func() { // commits a single-line field
+		r.Queue(key.Event{Name: key.NameReturn, State: key.Press})
 		frame(nil)
 		frame(nil)
 	}
@@ -72,41 +82,71 @@ func TestPasswordBookCard(t *testing.T) {
 	}
 
 	typeIn(&s.passwords, "abc\r\n\n 密码 1\nabc\n")
+	if got := saved().Passwords; len(got) != 0 {
+		t.Errorf("passwords %q saved before the field was left", got)
+	}
+	enter() // a new line in the list, not a commit
+	if got := saved().Passwords; len(got) != 0 {
+		t.Errorf("passwords %q saved on Enter", got)
+	}
+	leave()
 	if got := saved().Passwords; !slices.Equal(got, []string{"abc", " 密码 1"}) {
 		t.Errorf("passwords %q", got)
 	}
+	if got := s.passwords.ed.Text(); got != "abc\n 密码 1" {
+		t.Errorf("field shows %q, want the saved list", got)
+	}
 	typeIn(&s.concurrency, "8")
+	if got := saved().MaxConcurrency; got == 8 {
+		t.Error("concurrency saved before Enter")
+	}
+	enter()
 	if got := saved().MaxConcurrency; got != 8 {
 		t.Errorf("concurrency %d, want 8", got)
 	}
 	for _, bad := range []string{"0", "99", ""} {
 		typeIn(&s.concurrency, bad)
+		leave()
 		if got := saved().MaxConcurrency; got != 8 {
 			t.Errorf("concurrency %d after %q, want 8", got, bad)
 		}
-		typeIn(&s.passwords, "abc") // leave the field
-		if got := s.concurrency.Text(); got != "8" {
+		if got := s.concurrency.ed.Text(); got != "8" {
 			t.Errorf("field shows %q after %q, want 8", got, bad)
 		}
 	}
 
-	// the segments of the mode, found by their labels
-	click := func(label string) {
-		t.Helper()
+	// leaving the page or closing the window commits what was typed
+	typeIn(&s.concurrency, "5")
+	s.commit()
+	if got := saved().MaxConcurrency; got != 5 {
+		t.Errorf("concurrency %d after commit, want 5", got)
+	}
+
+	// press and release in frames of their own, like a real click
+	clickAt := func(p image.Point) {
+		pos := f32.Pt(float32(p.X), float32(p.Y))
+		r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos})
+		frame(nil)
+		r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos})
+		frame(nil)
+		frame(nil)
+	}
+	bounds := func(label string) (image.Rectangle, bool) {
 		for _, n := range r.AppendSemantics(nil) {
 			if n.Desc.Label == label {
-				p := n.Desc.Bounds.Min.Add(image.Pt(5, 5)) // on the text: its bounds are not tight
-				pos := f32.Pt(float32(p.X), float32(p.Y))
-				r.Queue(
-					pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos},
-					pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos},
-				)
-				frame(nil)
-				frame(nil)
-				return
+				return n.Desc.Bounds, true
 			}
 		}
-		t.Fatalf("no %q on the page", label)
+		return image.Rectangle{}, false
+	}
+	// the segments of the mode and the buttons, found by their labels
+	click := func(label string) {
+		t.Helper()
+		b, ok := bounds(label)
+		if !ok {
+			t.Fatalf("no %q on the page", label)
+		}
+		clickAt(b.Min.Add(image.Pt(5, 5))) // on the text: its bounds are not tight
 	}
 	for _, c := range bookModeChoices {
 		if click(T(c.label)); saved().Mode != c.m {
@@ -117,12 +157,57 @@ func TestPasswordBookCard(t *testing.T) {
 	// without automatic tries the number of attempts is locked; the list is not
 	click(T("Choose from a list"))
 	typeIn(&s.concurrency, "3")
-	if got := saved().MaxConcurrency; got != 8 {
+	enter()
+	if got := saved().MaxConcurrency; got != 5 {
 		t.Errorf("concurrency %d edited while automatic tries are off", got)
 	}
 	typeIn(&s.passwords, "zzz")
+	leave()
 	if got := saved().Passwords; !slices.Equal(got, []string{"zzz"}) {
 		t.Errorf("passwords %q, want zzz", got)
+	}
+
+	// the check button next to the list
+	typeIn(&s.passwords, "yy")
+	click(T("Apply"))
+	if got := saved().Passwords; !slices.Equal(got, []string{"yy"}) {
+		t.Errorf("passwords %q after the check button, want yy", got)
+	}
+	// applied: the buttons are hidden again
+	if _, ok := bounds(T("Apply")); ok {
+		t.Error("check button shown without a change")
+	}
+
+	// the cross button puts the saved value back
+	typeIn(&s.passwords, "ww")
+	click(T("Undo the change"))
+	if got := s.passwords.ed.Text(); got != "yy" {
+		t.Errorf("field shows %q after undo, want yy", got)
+	}
+	leave()
+	if got := saved().Passwords; !slices.Equal(got, []string{"yy"}) {
+		t.Errorf("passwords %q after undo, want yy", got)
+	}
+	if _, ok := bounds(T("Undo the change")); ok {
+		t.Error("cross button shown without a change")
+	}
+
+	// a press in the field keeps editing; a press elsewhere commits
+	typeIn(&s.passwords, "vv")
+	b, _ := bounds(T("Apply"))
+	clickAt(image.Pt(b.Min.X-30, b.Min.Y+b.Dy()/2)) // in the field, left of its buttons
+	if got := saved().Passwords; !slices.Equal(got, []string{"yy"}) {
+		t.Errorf("passwords %q after a press in the field, want yy", got)
+	}
+	clickAt(image.Pt(2, 2)) // the page's margin
+	if got := saved().Passwords; !slices.Equal(got, []string{"vv"}) {
+		t.Errorf("passwords %q after a press on the page, want vv", got)
+	}
+	// on another control: it works, and the field is committed
+	typeIn(&s.passwords, "tt")
+	click(T("Off"))
+	if c := saved(); !slices.Equal(c.Passwords, []string{"tt"}) || c.Mode != config.PasswordOff {
+		t.Errorf("passwords %q, mode %q after clicking Off, want tt and off", c.Passwords, c.Mode)
 	}
 }
 
@@ -181,7 +266,7 @@ func TestAddPassword(t *testing.T) {
 	var r input.Router
 	s.Layout(layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		Constraints: layout.Exact(image.Pt(700, 2000)), Now: time.Now()}, NewTheme(), pagePasswords)
-	if got := s.passwords.Text(); got != "abc\nsecret" {
+	if got := s.passwords.ed.Text(); got != "abc\nsecret" {
 		t.Errorf("settings field %q", got)
 	}
 }

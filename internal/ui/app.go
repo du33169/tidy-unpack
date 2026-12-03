@@ -133,6 +133,9 @@ var navTabs = [...]struct {
 
 // showTab switches to a page; the settings pages show the current config.
 func (m *mainWindow) showTab(tab int) {
+	if navTabs[m.tab].isSettings {
+		m.settings.commit() // what was typed on the page that is left
+	}
 	if navTabs[tab].isSettings && !navTabs[m.tab].isSettings {
 		m.settings.load()
 	}
@@ -170,6 +173,7 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 	drops := make(chan []string, 8)
 	activations := make(chan bool, 4) // another start of the main window: open the settings?
 	defer m.tasks.shutdown()
+	defer m.settings.commit() // the window closes: what was typed is kept
 	return loop(w, m.th, cfg, m.st.drain,
 		func(hwnd uintptr) {
 			winx.OnActivate(hwnd, config.Key(cfg.Path()), func(settings bool) {
@@ -210,7 +214,7 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 				select {
 				case p := <-drops:
 					if m.wizard == nil {
-						m.tab = tabHome
+						m.showTab(tabHome)
 						m.st.drag.Store(0)
 						m.home.AddFiles(p)
 					}

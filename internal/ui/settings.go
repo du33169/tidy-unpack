@@ -1,10 +1,15 @@
 package ui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op/clip"
 	"gioui.org/widget"
 )
 
@@ -18,12 +23,12 @@ type settings struct {
 
 	pageShown settingsPage // the page the list's scroll position belongs to
 	list      widget.List
+	pressTag  bool // the target of the presses on the page (see Layout)
 
 	// general
 	lang           widget.Enum
 	theme          widget.Enum
-	path           widget.Editor
-	pathSynced     string
+	path           commitField
 	browse, detect widget.Clickable
 	detecting      bool
 	detectErr      string // why "Detect" found no usable 7z
@@ -38,10 +43,9 @@ type settings struct {
 	nested widget.Bool
 
 	// password book
-	passwords       widget.Editor
-	bookMode        widget.Enum
-	concurrency     widget.Editor
-	concurrencyEdit bool // the concurrency field has the focus
+	passwords   commitField
+	bookMode    widget.Enum
+	concurrency commitField
 }
 
 type settingsPage int
@@ -77,10 +81,11 @@ func (p settingsPage) subtitle() string {
 func newSettings(st *state) *settings {
 	s := &settings{st: st}
 	s.list.Axis = layout.Vertical
-	s.path.SingleLine = true
-	s.concurrency.SingleLine = true
-	s.concurrency.Filter = "0123456789"
-	s.concurrency.MaxLen = 2
+	s.path = newCommitField(true)
+	s.passwords = newCommitField(false) // Enter starts a new line
+	s.concurrency = newCommitField(true)
+	s.concurrency.ed.Filter = "0123456789"
+	s.concurrency.ed.MaxLen = 2
 	s.load()
 	return s
 }
@@ -93,17 +98,40 @@ func (s *settings) load() {
 		s.lang.Value = "system"
 	}
 	s.theme.Value = string(c.UI.Theme)
-	s.path.SetText(c.Integration.SevenZipPath)
-	s.pathSynced = c.Integration.SevenZipPath
+	s.path.set(c.Integration.SevenZipPath)
 	s.rule.Value = string(c.Rule.Global)
 	for i, si := range shapeInfo {
 		s.shapes[i].Value = string(*c.ShapeAction(si.s))
 	}
 	s.del.Value = c.Behavior.DeleteArchiveAfterExtract
 	s.nested.Value = c.Behavior.ExtractNestedArchives
-	s.passwords.SetText(strings.Join(c.PasswordBook.Passwords, "\n"))
+	s.passwords.set(strings.Join(c.PasswordBook.Passwords, "\n"))
 	s.bookMode.Value = string(c.PasswordBook.Mode)
-	s.concurrency.SetText(strconv.Itoa(c.PasswordBook.MaxConcurrency))
+	s.concurrency.set(strconv.Itoa(c.PasswordBook.MaxConcurrency))
+}
+
+// fields are the text fields of all the pages.
+func (s *settings) fields() []*commitField {
+	return []*commitField{&s.path, &s.passwords, &s.concurrency}
+}
+
+// commit applies the text fields not committed yet: the page is left or
+// the window closes.
+func (s *settings) commit() {
+	if s.path.dirty() {
+		s.setSevenZip(s.path.ed.Text()) // saves
+	}
+	changed := false
+	if s.passwords.dirty() {
+		s.applyPasswords()
+		changed = true
+	}
+	if s.concurrency.dirty() && s.applyConcurrency() {
+		changed = true
+	}
+	if changed {
+		s.st.save()
+	}
 }
 
 // update handles the input of every page (the hidden ones have none, but keep
@@ -143,7 +171,22 @@ func (s *settings) cards(th *Theme, page settingsPage) []layout.Widget {
 
 // Layout draws one of the settings pages.
 func (s *settings) Layout(gtx C, th *Theme, page settingsPage) D {
-	s.update(gtx)
+	// a press on the page outside the text fields leaves the field being
+	// edited, which commits it (see commitField)
+	pressed := false
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &s.pressTag, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
+			pressed = true
+		}
+	}
+	s.update(gtx) // the fields see whether the press was theirs
+	if pressed && !slices.ContainsFunc(s.fields(), func(f *commitField) bool { return f.pressed }) {
+		gtx.Execute(key.FocusCmd{})
+	}
 	if page != s.pageShown { // each page starts at its top
 		s.list.Position = layout.Position{}
 		s.pageShown = page
@@ -159,7 +202,7 @@ func (s *settings) Layout(gtx C, th *Theme, page settingsPage) D {
 	})
 
 	// the title stays in place; the cards scroll
-	return col(gtx,
+	dims := col(gtx,
 		layout.Rigid(func(gtx C) D {
 			return layout.Inset{Top: 28, Left: 28, Right: 28, Bottom: 18}.Layout(gtx, func(gtx C) D {
 				return col(gtx,
@@ -175,6 +218,11 @@ func (s *settings) Layout(gtx C, th *Theme, page settingsPage) D {
 			})
 		}),
 	)
+	// over the page, without taking the presses from what is under it
+	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+	defer pointer.PassOp{}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, &s.pressTag)
+	return dims
 }
 
 // labeledDivider is a hairline with a small label in the middle.

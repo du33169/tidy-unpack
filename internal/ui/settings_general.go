@@ -3,10 +3,8 @@ package ui
 import (
 	"context"
 	"strings"
-	"time"
 
 	"gioui.org/layout"
-	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/ncruces/zenity"
 
@@ -20,15 +18,13 @@ import (
 // The "General" page: the language and theme, 7-Zip, the Explorer context
 // menu and the behavior around an extraction.
 
-// sevenZipTypingDelay: a path being typed is checked once the typing pauses.
-const sevenZipTypingDelay = 400 * time.Millisecond
-
-// setSevenZip saves p as the 7z path, typed or picked, and checks it.
-func (s *settings) setSevenZip(p string, delay time.Duration) {
+// setSevenZip saves p as the 7z path, committed or picked, and checks it.
+func (s *settings) setSevenZip(p string) {
 	s.detectErr = ""
 	s.st.cfg.Integration.SevenZipPath = p
+	s.path.set(p)
 	s.st.save()
-	s.st.check7z(p, delay)
+	s.st.check7z(p)
 }
 
 // updateGeneral handles the general page and reports whether the behavior
@@ -44,20 +40,9 @@ func (s *settings) updateGeneral(gtx C) (changed bool) {
 		c.Behavior.ExtractNestedArchives = s.nested.Value
 		changed = true
 	}
-	// config may have been changed elsewhere (wizard / home "Detect")
-	if c.Integration.SevenZipPath != s.pathSynced {
-		s.path.SetText(c.Integration.SevenZipPath)
-		s.pathSynced = c.Integration.SevenZipPath
-	}
-	for {
-		ev, ok := s.path.Update(gtx)
-		if !ok {
-			break
-		}
-		if _, ok := ev.(widget.ChangeEvent); ok && s.path.Text() != c.Integration.SevenZipPath {
-			s.pathSynced = s.path.Text()
-			s.setSevenZip(s.pathSynced, sevenZipTypingDelay)
-		}
+	// the path may have been changed elsewhere (the wizard, "Detect")
+	if s.path.update(gtx, c.Integration.SevenZipPath) {
+		s.setSevenZip(s.path.ed.Text())
 	}
 	if s.lang.Update(gtx) {
 		code := s.lang.Value
@@ -74,7 +59,7 @@ func (s *settings) updateGeneral(gtx C) (changed bool) {
 			p, err := zenity.SelectFile(zenity.Title(T("Select 7z.exe")),
 				zenity.FileFilters{{Name: "7z.exe", Patterns: []string{"7z.exe", "7za.exe", "7zz.exe"}, CaseFold: true}})
 			if err == nil && p != "" {
-				s.st.post(func() { s.setSevenZip(p, 0) })
+				s.st.post(func() { s.setSevenZip(p) })
 			}
 		}()
 	}
@@ -166,7 +151,7 @@ func (s *settings) integrationCard(gtx C, th *Theme) D {
 				vgap(10),
 				layout.Rigid(func(gtx C) D {
 					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx C) D { return th.Field(gtx, &s.path, T("Path of 7z.exe")) }),
+						layout.Flexed(1, func(gtx C) D { return th.CommitField(gtx, &s.path, T("Path of 7z.exe")) }),
 						hgap(8),
 						layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.browse, btnSecondary, T("Browse…")) }),
 						hgap(6),

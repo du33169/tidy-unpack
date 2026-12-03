@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"gioui.org/layout"
-	"gioui.org/widget"
 
 	"tidyunpack/internal/config"
 )
@@ -37,48 +36,43 @@ func splitPasswords(text string) []string {
 func (s *settings) updateBook(gtx C) (changed bool) {
 	b := &s.st.cfg.PasswordBook
 	// the list may have been changed elsewhere (a password saved when asked)
-	if !slices.Equal(splitPasswords(s.passwords.Text()), b.Passwords) {
-		s.passwords.SetText(strings.Join(b.Passwords, "\n"))
-	}
-	for {
-		ev, ok := s.passwords.Update(gtx)
-		if !ok {
-			break
-		}
-		if _, ok := ev.(widget.ChangeEvent); ok {
-			b.Passwords = splitPasswords(s.passwords.Text())
-			changed = true
-		}
+	if s.passwords.update(gtx, strings.Join(b.Passwords, "\n")) {
+		s.applyPasswords()
+		changed = true
 	}
 	cgtx := gtx
 	if !b.AutoTry() { // locked like the field
 		cgtx = gtx.Disabled()
 	}
-	for {
-		ev, ok := s.concurrency.Update(cgtx)
-		if !ok {
-			break
-		}
-		if _, ok := ev.(widget.ChangeEvent); ok {
-			// out of range or empty: keep the last valid value
-			n, err := strconv.Atoi(s.concurrency.Text())
-			if err == nil && n >= 1 && n <= config.MaxPasswordConcurrency && n != b.MaxConcurrency {
-				b.MaxConcurrency = n
-				changed = true
-			}
-		}
+	if s.concurrency.update(cgtx, strconv.Itoa(b.MaxConcurrency)) && s.applyConcurrency() {
+		changed = true
 	}
-	// when the field is left, show the value in effect
-	focused := gtx.Focused(&s.concurrency)
-	if v := strconv.Itoa(b.MaxConcurrency); s.concurrencyEdit && !focused && s.concurrency.Text() != v {
-		s.concurrency.SetText(v)
-	}
-	s.concurrencyEdit = focused
 	if s.bookMode.Update(gtx) {
 		b.Mode = config.PasswordMode(s.bookMode.Value)
 		changed = true
 	}
 	return changed
+}
+
+// applyPasswords sets the committed list of passwords (not saved).
+func (s *settings) applyPasswords() {
+	b := &s.st.cfg.PasswordBook
+	b.Passwords = splitPasswords(s.passwords.ed.Text())
+	s.passwords.set(strings.Join(b.Passwords, "\n")) // without the empty lines
+}
+
+// applyConcurrency sets the committed number of simultaneous attempts (not
+// saved). Out of range or empty, the field shows the value in effect again
+// and it reports false.
+func (s *settings) applyConcurrency() bool {
+	n, err := strconv.Atoi(s.concurrency.ed.Text())
+	if err != nil || n < 1 || n > config.MaxPasswordConcurrency {
+		s.concurrency.revert()
+		return false
+	}
+	s.st.cfg.PasswordBook.MaxConcurrency = n
+	s.concurrency.set(strconv.Itoa(n))
+	return true
 }
 
 // passwordBookCard: the list, how it is used and how many tries run at once.
@@ -110,7 +104,7 @@ func (s *settings) passwordBookCard(gtx C, th *Theme) D {
 					// a few lines tall, scrolls when the list is longer
 					gtx.Constraints.Min.Y = gtx.Dp(104)
 					gtx.Constraints.Max.Y = gtx.Dp(208)
-					return th.Field(gtx, &s.passwords, "")
+					return th.CommitField(gtx, &s.passwords, "")
 				}),
 			)
 		},
@@ -131,8 +125,8 @@ func (s *settings) passwordBookCard(gtx C, th *Theme) D {
 				if s.bookMode.Value != string(config.PasswordAuto) { // only automatic tries run several at a time
 					gtx = gtx.Disabled()
 				}
-				gtx.Constraints.Max.X = gtx.Dp(64)
-				return th.Field(gtx, &s.concurrency, "")
+				gtx.Constraints.Max.X = gtx.Dp(64 + commitButtonsWidth) // room for its buttons
+				return th.CommitField(gtx, &s.concurrency, "")
 			}),
 	)
 }

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"gioui.org/app"
 
@@ -58,7 +57,7 @@ func newState(cfg *config.Config, w *app.Window) *state {
 	s.refreshMenu()
 	// the window opens at once; it shows the check of the saved path
 	if p := cfg.Integration.SevenZipPath; p != "" {
-		s.check7z(p, 0)
+		s.check7z(p)
 	}
 	return s
 }
@@ -131,10 +130,9 @@ func (s *state) refreshMenu() {
 	s.mu.Unlock()
 }
 
-// check7z checks the 7z executable at p in the background, after delay (to
-// let typing settle). It supersedes the check running: only the result of
-// the latest one is kept.
-func (s *state) check7z(p string, delay time.Duration) {
+// check7z checks the 7z executable at p in the background. It supersedes the
+// check running: only the result of the latest one is kept.
+func (s *state) check7z(p string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
 	if s.szCancel != nil {
@@ -147,13 +145,6 @@ func (s *state) check7z(p string, delay time.Duration) {
 	s.mu.Unlock()
 	go func() {
 		defer cancel()
-		if delay > 0 {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(delay):
-			}
-		}
 		v, err := sevenzip.Version(ctx, p)
 		s.mu.Lock()
 		if s.szGen == gen {

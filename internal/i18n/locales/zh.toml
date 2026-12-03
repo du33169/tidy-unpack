@@ -175,6 +175,8 @@
 "No usable 7-Zip was found:" = "未找到可用的 7-Zip："
 "Set the path of 7z.exe in the settings, then extract again." = "请在设置中指定 7z.exe 的路径，然后重新解压。"
 "Open settings" = "打开设置"
+"Apply" = "应用"
+"Undo the change" = "撤销修改"
 "Could not open the settings:" = "无法打开设置："
 "Failed to start 7z" = "启动 7z 失败"
 "7z failed" = "7z 解压失败"

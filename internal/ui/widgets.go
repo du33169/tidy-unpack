@@ -416,12 +416,18 @@ func Progress(gtx C, pct int, col color.NRGBA) D {
 // ---- Text field ---------------------------------------------------------
 
 func (t *Theme) Field(gtx C, ed *widget.Editor, hint string) D {
+	return t.field(gtx, ed, hint, 10)
+}
+
+// field is Field with the given room on the right of the text, inside the
+// border (for buttons drawn over it).
+func (t *Theme) field(gtx C, ed *widget.Editor, hint string, right unit.Dp) D {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	border := colBorderHi
 	if gtx.Focused(ed) {
 		border = colAccent
 	}
-	return surface(gtx, colSurface, border, 7, layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}, func(gtx C) D {
+	return surface(gtx, colSurface, border, 7, layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: right}, func(gtx C) D {
 		e := material.Editor(t.Theme, ed, hint)
 		e.TextSize = 13.5
 		e.HintColor = colFaint
