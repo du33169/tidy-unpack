@@ -22,7 +22,7 @@ jobs:
           go-version-file: go.mod
       - name: Format
         run: |
-          $files = gofmt -l cmd internal tools
+          $files = gofmt -l assets cmd internal tools
           if ($files) { "not gofmt-ed (run ``pixi run fmt``):"; $files; exit 1 }
       - name: Vet
         run: go vet ./...

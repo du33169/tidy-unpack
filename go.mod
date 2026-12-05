@@ -2,6 +2,8 @@ module tidyunpack
 
 go 1.27.4
 
+tool github.com/akavel/rsrc
+
 require (
 	gioui.org v0.10.3
 	github.com/BurntSushi/toml v1.6.0

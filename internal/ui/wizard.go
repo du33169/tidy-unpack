@@ -143,7 +143,7 @@ func (w *wizard) layout(gtx C, th *Theme) D {
 			return col(gtx,
 				layout.Rigid(func(gtx C) D {
 					return row(gtx,
-						layout.Rigid(func(gtx C) D { return icon(gtx, icUnarch, colAccent, 26) }),
+						layout.Rigid(func(gtx C) D { return brandLogo(gtx, 26) }),
 						hgap(10),
 						layout.Rigid(th.Title(T("Welcome to {{.App}}", "App", appName)).Layout),
 					)

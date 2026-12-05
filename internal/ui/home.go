@@ -169,7 +169,7 @@ func (h *home) dropZone(gtx C, th *Theme, height int, ready bool) D {
 				title, sub = T("Release to add"), N("{{.Count}} item", "{{.Count}} items", h.st.dragCount())
 			}
 			return row(gtx,
-				layout.Rigid(func(gtx C) D { return icon(gtx, icUnarch, colAccent, 30) }),
+				layout.Rigid(func(gtx C) D { return brandLogo(gtx, 30) }),
 				hgap(14),
 				layout.Rigid(func(gtx C) D {
 					return col(gtx,

@@ -1,6 +1,12 @@
-# Tidy Unpack
+<p align="center">
+  <img src="assets/logo/tidy-unpack-transparent-256.png" width="120" height="120" alt="Tidy Unpack logo">
+</p>
 
-Smart, clean archive extraction on Windows, powered by an external 7-Zip, with a Gio UI.
+<h1 align="center">Tidy Unpack</h1>
+
+<p align="center">
+  Smart, clean archive extraction on Windows, powered by an external 7-Zip, with a Gio UI.
+</p>
 
 ## Development
 
@@ -24,8 +30,8 @@ The version is the git tag: tag a release `vX.Y.Z` (semver, with the `v`), then 
 `go build` stamps it into the exe from git (Go ≥ 1.24) and the about page shows it as is:
 `0.2.0` on a tagged commit, a pseudo-version such as `0.2.1-0.20261124093000-cb5fc19abcde`
 after it, `+dirty` with uncommitted changes, `dev` without git info (e.g. `go run`).
-The installer script asks the built exe for it (`tidy-unpack.exe --version`); build it from a
-clean tagged commit, other versions are rejected by Inno Setup.
+The installer reads the full version from `tidy-unpack.exe --version`. Its Windows file version
+uses the numeric part, or `0.0.0` for a `dev` build.
 
 ### CI and releases
 

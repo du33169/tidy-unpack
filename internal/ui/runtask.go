@@ -213,7 +213,7 @@ func sevenZipErrorPage(gtx C, th *Theme, sz szStatus, openErr string, openSettin
 
 func pageTitle(gtx C, th *Theme, title string) D {
 	return row(gtx,
-		layout.Rigid(func(gtx C) D { return icon(gtx, icUnarch, colAccent, 22) }),
+		layout.Rigid(func(gtx C) D { return brandLogo(gtx, 22) }),
 		hgap(10),
 		layout.Rigid(th.Title(title).Layout),
 	)

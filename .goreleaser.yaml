@@ -7,6 +7,7 @@ project_name: tidy-unpack
 before:
   hooks:
     - go run ./tools/genlicenses
+    - go tool rsrc -arch amd64 -ico assets/logo/tidy-unpack.ico -o cmd/tidy-unpack/icon_windows_amd64.syso
 
 builds:
   - id: tidy-unpack

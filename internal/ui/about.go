@@ -108,7 +108,7 @@ func (a *about) Layout(gtx C, th *Theme) D {
 		// header
 		func(gtx C) D {
 			return row(gtx,
-				layout.Rigid(func(gtx C) D { return icon(gtx, icUnarch, colAccent, 52) }),
+				layout.Rigid(func(gtx C) D { return brandLogo(gtx, 52) }),
 				hgap(16),
 				layout.Rigid(func(gtx C) D {
 					return col(gtx,

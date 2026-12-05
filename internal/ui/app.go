@@ -291,7 +291,7 @@ func dropOverlay(gtx C, th *Theme, count int) D {
 	g.Constraints = layout.Exact(sz)
 	layout.Center.Layout(g, func(gtx C) D {
 		return row(gtx,
-			layout.Rigid(func(gtx C) D { return icon(gtx, icUnarch, colAccent, 30) }),
+			layout.Rigid(func(gtx C) D { return brandLogo(gtx, 30) }),
 			hgap(14),
 			layout.Rigid(func(gtx C) D {
 				return col(gtx,
@@ -323,7 +323,7 @@ func (m *mainWindow) rail(gtx C) D {
 			layout.Rigid(func(gtx C) D {
 				return layout.Inset{Left: 10, Bottom: 22}.Layout(gtx, func(gtx C) D {
 					return row(gtx,
-						layout.Rigid(func(gtx C) D { return icon(gtx, icUnarch, colAccent, 22) }),
+						layout.Rigid(func(gtx C) D { return brandLogo(gtx, 22) }),
 						hgap(8),
 						layout.Rigid(th.Heading(appName).Layout),
 					)

@@ -60,7 +60,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 
 WizardStyle=modern
-; SetupIconFile=assets\tidy-unpack.ico   ; enable once the icon exists
+SetupIconFile=assets\logo\tidy-unpack.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 
