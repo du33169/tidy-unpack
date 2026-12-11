@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo/tidy-unpack-transparent-256.png" width="120" height="120" alt="Tidy Unpack logo">
+  <img src="assets/logo/png/tidy-unpack-256.png" width="120" height="120" alt="Tidy Unpack logo">
 </p>
 
 <h1 align="center">Tidy Unpack</h1>
