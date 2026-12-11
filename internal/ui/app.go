@@ -58,6 +58,9 @@ func loop(w *app.Window, th *Theme, cfg *config.Config, drain func(), onHWND fun
 		winx.SetDarkTitleBar(hwnd, dark)
 		go w.Run(func() { winx.RepaintTitleBar(hwnd) })
 	}
+	// Scale the window icons were last drawn for: they are drawn again, at
+	// the new pixel sizes, when the window moves to a monitor of another DPI.
+	var iconScale float32
 	watchSystemTheme(w.Invalidate)
 	th.sync(cfg.UI.Theme) // the system mode may have been read just now
 	for {
@@ -71,6 +74,7 @@ func loop(w *app.Window, th *Theme, cfg *config.Config, drain func(), onHWND fun
 		case app.Win32ViewEvent:
 			if e.Valid() {
 				hwnd = e.HWND
+				iconScale = 0 // set the window icons with the next frame
 				winx.SetRecycleOwner(hwnd)
 				titleBar(hwnd, th.dark)
 				if onHWND != nil {
@@ -87,6 +91,15 @@ func loop(w *app.Window, th *Theme, cfg *config.Config, drain func(), onHWND fun
 			}
 			if th.sync(cfg.UI.Theme) && hwnd != 0 {
 				titleBar(hwnd, th.dark)
+			}
+			if hwnd != 0 && e.Metric.PxPerDp != iconScale {
+				iconScale = e.Metric.PxPerDp
+				h := hwnd
+				// WM_SETICON needs the window thread, which waits for this frame:
+				// like titleBar, not synchronously.
+				go w.Run(func() {
+					winx.SetWindowIcons(h, func(side int) image.Image { return rasterizeBrand(side) })
+				})
 			}
 			paintBg(gtx)
 			frame(gtx)

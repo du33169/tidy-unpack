@@ -34,7 +34,7 @@ clean = { cmd = "rm -rf bin dist .tmp", description = "Remove build output and t
 
 [tasks.icon-ico]
 cwd = "assets/logo"
-# Windows ICO entries are limited to 256×256; the 512px PNG is for the UI.
+# Windows ICO entries are limited to 256×256 (the UI renders tidy-unpack.svg).
 cmd = """magick png/tidy-unpack-16.png png/tidy-unpack-32.png png/tidy-unpack-48.png \
     png/tidy-unpack-64.png png/tidy-unpack-96.png png/tidy-unpack-128.png \
     png/tidy-unpack-256.png tidy-unpack.ico"""
