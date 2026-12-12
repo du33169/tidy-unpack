@@ -10,6 +10,7 @@ import (
 
 	"gioui.org/app"
 	"gioui.org/font"
+	"gioui.org/io/event"
 	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -40,6 +41,7 @@ type modalHost struct {
 
 	// UI thread only
 	shown   bool     // a dialog was visible in the previous frame
+	scrim   bool     // tag of the scrim's input area (no events are read)
 	onClose []func() // run in the first frame after the last dialog is gone
 }
 
@@ -113,6 +115,9 @@ func (h *modalHost) Layout(gtx C, th *Theme, content layout.Widget) D {
 		layout.Expanded(func(gtx C) D {
 			defer clip.Rect{Max: gtx.Constraints.Min}.Push(gtx.Ops).Pop()
 			paint.Fill(gtx.Ops, colScrim)
+			// an input area, so the page below does not show its cursors
+			// (the "not allowed" one of its disabled controls)
+			event.Op(gtx.Ops, &h.scrim)
 			return D{Size: gtx.Constraints.Min}
 		}),
 		layout.Stacked(func(gtx C) D {

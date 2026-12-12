@@ -195,6 +195,7 @@ func (t *Theme) Dropdown(gtx C, d *dropdown, opts []segment) D {
 		})
 	})
 
+	notAllowed(gtx, &bd)
 	if d.open {
 		m := op.Record(gtx.Ops)
 		t.dropdownList(gtx, d, opts, bd.Size)

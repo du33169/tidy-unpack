@@ -204,3 +204,48 @@ func TestShotDropdown(t *testing.T) {
 		}
 	}
 }
+
+// A disabled control shows the "not allowed" cursor, except under a dialog,
+// whose scrim covers the disabled page.
+func TestNotAllowedCursor(t *testing.T) {
+	th := NewTheme()
+	d := &dropdown{Value: "a"}
+	opts := []segment{{"a", "Alpha"}, {"b", "Beta"}}
+	var r input.Router
+	var ops op.Ops
+	host := &modalHost{inv: func() {}}
+	disabled := false
+	frame := func() {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(400, 400)), Now: time.Now()}
+		host.Layout(gtx, th, func(gtx C) D {
+			if disabled {
+				gtx = gtx.Disabled()
+			}
+			st := offset(gtx, 20, 20)
+			th.Dropdown(gtx, d, opts)
+			st.Pop()
+			return D{Size: gtx.Constraints.Max}
+		})
+		r.Frame(&ops)
+	}
+	hover := func() pointer.Cursor {
+		frame()
+		r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(30, 30)})
+		frame()
+		return r.Cursor()
+	}
+	if c := hover(); c != pointer.CursorPointer {
+		t.Errorf("enabled: cursor %v, want pointer", c)
+	}
+	disabled = true
+	if c := hover(); c != pointer.CursorNotAllowed {
+		t.Errorf("disabled: cursor %v, want not allowed", c)
+	}
+	disabled = false
+	host.showLicense("t", "", "none") // a dialog disables the page
+	if c := hover(); c != pointer.CursorDefault {
+		t.Errorf("under a dialog: cursor %v, want default", c)
+	}
+}

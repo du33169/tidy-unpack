@@ -5,6 +5,7 @@ import (
 	"image/color"
 
 	"gioui.org/font"
+	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -45,8 +46,29 @@ var (
 	icClose    = mustIcon(icons.NavigationClose)
 )
 
+// disabledTag is the target of the areas drawn by notAllowed; no one reads it.
+var disabledTag = new(bool)
+
+// notAllowed shows the "not allowed" cursor over a disabled control of size
+// d.Size, drawn over it (like a Clickable: wheel scrolling still reaches a list
+// around it). Controls call it deferred, with their named result:
+//
+//	defer notAllowed(gtx, &d)
+//
+// A Gio cursor needs an input area, hence the event.Op. A dialog disables the
+// whole page too; its scrim covers these areas (see modalHost.Layout).
+func notAllowed(gtx C, d *D) {
+	if gtx.Enabled() {
+		return
+	}
+	defer clip.Rect{Max: d.Size}.Push(gtx.Ops).Pop()
+	pointer.CursorNotAllowed.Add(gtx.Ops)
+	event.Op(gtx.Ops, disabledTag)
+}
+
 // IconButton is a small borderless icon button.
-func (t *Theme) IconButton(gtx C, clk *widget.Clickable, ic *widget.Icon, size unit.Dp) D {
+func (t *Theme) IconButton(gtx C, clk *widget.Clickable, ic *widget.Icon, size unit.Dp) (d D) {
+	defer notAllowed(gtx, &d)
 	gtx.Constraints.Min = image.Point{}
 	return clk.Layout(gtx, func(gtx C) D {
 		return layout.Background{}.Layout(gtx,
@@ -76,7 +98,8 @@ const (
 	btnDanger
 )
 
-func (t *Theme) Button(gtx C, clk *widget.Clickable, kind btnKind, label string) D {
+func (t *Theme) Button(gtx C, clk *widget.Clickable, kind btnKind, label string) (d D) {
+	defer notAllowed(gtx, &d)
 	enabled := gtx.Enabled()
 	gtx.Constraints.Min = image.Point{} // buttons size to their label
 	return clk.Layout(gtx, func(gtx C) D {
@@ -173,7 +196,8 @@ func (t *Theme) NavItem(gtx C, clk *widget.Clickable, ic *widget.Icon, label str
 // ---- Radio options ------------------------------------------------------
 
 // Radio draws one option of an Enum group with an optional description.
-func (t *Theme) Radio(gtx C, enum *widget.Enum, key, label, desc string) D {
+func (t *Theme) Radio(gtx C, enum *widget.Enum, key, label, desc string) (d D) {
+	defer notAllowed(gtx, &d)
 	enabled := gtx.Enabled()
 	return enum.Layout(gtx, key, func(gtx C) D {
 		selected := enum.Value == key
@@ -233,7 +257,8 @@ func radioMark(gtx C, selected, enabled, hover bool) D {
 
 // ---- Checkbox -----------------------------------------------------------
 
-func (t *Theme) Checkbox(gtx C, b *widget.Bool, label string) D {
+func (t *Theme) Checkbox(gtx C, b *widget.Bool, label string) (d D) {
+	defer notAllowed(gtx, &d)
 	enabled := gtx.Enabled()
 	return b.Layout(gtx, func(gtx C) D {
 		return row(gtx,
@@ -281,7 +306,8 @@ func checkMark(gtx C, checked, enabled, hover bool) D {
 
 // ---- Switch -------------------------------------------------------------
 
-func (t *Theme) Switch(gtx C, b *widget.Bool) D {
+func (t *Theme) Switch(gtx C, b *widget.Bool) (d D) {
+	defer notAllowed(gtx, &d)
 	s := material.Switch(t.Theme, b, "")
 	s.Color.Enabled = colAccent
 	s.Color.Disabled = colSurface
@@ -312,7 +338,8 @@ func (t *Theme) SwitchRow(gtx C, b *widget.Bool, label, desc string) D {
 
 type segment struct{ Key, Label string }
 
-func (t *Theme) Segmented(gtx C, enum *widget.Enum, segs []segment) D {
+func (t *Theme) Segmented(gtx C, enum *widget.Enum, segs []segment) (d D) {
+	defer notAllowed(gtx, &d)
 	enabled := gtx.Enabled()
 	return surface(gtx, colRail, color.NRGBA{}, 8, layout.UniformInset(3), func(gtx C) D {
 		children := make([]layout.FlexChild, len(segs))
@@ -427,7 +454,8 @@ func (t *Theme) Field(gtx C, ed *widget.Editor, hint string) D {
 
 // field is Field with the given room on the right of the text, inside the
 // border (for buttons drawn over it).
-func (t *Theme) field(gtx C, ed *widget.Editor, hint string, right unit.Dp) D {
+func (t *Theme) field(gtx C, ed *widget.Editor, hint string, right unit.Dp) (d D) {
+	defer notAllowed(gtx, &d)
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	border := colBorderHi
 	if gtx.Focused(ed) {
