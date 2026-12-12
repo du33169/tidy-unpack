@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -113,7 +114,12 @@ func newTasks(st *state, host *modalHost) *tasks {
 func (t *tasks) Add(paths []string, prof *profile, dest string) {
 	var files []string
 	for _, p := range paths {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+		switch st, err := os.Stat(p); {
+		case err != nil:
+			slog.Warn("skipped: cannot read the file", "path", p, "err", err)
+		case st.IsDir():
+			slog.Info("skipped: a folder", "path", p)
+		default:
 			files = append(files, p)
 		}
 	}
@@ -151,8 +157,11 @@ func (t *tasks) AddItems(items []*planItem, dest string, opt batchOptions) {
 // (plans may be nil). UI goroutine.
 func (t *tasks) AddPlanned(sets []archive.Set, plans []engine.Plan, prof *profile, dest string) {
 	if len(sets) == 0 {
+		slog.Info("nothing to queue")
 		return
 	}
+	slog.Info("jobs queued", "count", len(sets), "dest", dest, "rule", prof.rule,
+		"deleteOriginal", prof.del, "continuous", prof.cont)
 	// One runner per batch: "apply to all" conflict answers stay in the batch.
 	r := engine.NewRunner(engine.Options{Config: prof.cfg.Clone(), Rule: prof.rule, DestDir: dest, Prompter: t.host,
 		SavePassword: t.savePassword(prof)})
@@ -208,6 +217,8 @@ func (t *tasks) next() *job {
 
 func (t *tasks) work() {
 	defer t.worker.Done()
+	slog.Debug("task worker started")
+	defer slog.Debug("task worker stopped")
 	for j := t.next(); j != nil; j = t.next() {
 		res, err := j.runner.RunPlan(t.ctx, j.set, j.plan, func(stage string, pct int) {
 			t.mu.Lock()
@@ -230,10 +241,13 @@ func (t *tasks) finish(j *job, res engine.Result, err error) {
 	t.mu.Lock()
 	switch {
 	case errors.Is(err, engine.ErrCanceled), errors.Is(err, context.Canceled):
+		slog.Info("job canceled", "archive", j.set.First)
 		j.status = jobCanceled
 	case err != nil:
+		slog.Error("job failed", "archive", j.set.First, "err", err)
 		j.status, j.err = jobFailed, err.Error()
 	default:
+		slog.Info("job done", "archive", j.set.First, "outputs", res.Outputs, "deleted", res.Deleted)
 		j.status, j.pct, j.outputs, j.deleted = jobDone, 100, res.Outputs, res.Deleted
 	}
 	t.mu.Unlock()
@@ -253,8 +267,10 @@ func (t *tasks) follow(j *job, next string) {
 	}
 	t.mu.Unlock()
 	if depth > maxChain {
+		slog.Warn("continuous extraction stopped: too deep", "next", next, "max", maxChain)
 		return
 	}
+	slog.Info("continuous extraction", "from", j.set.First, "next", next, "depth", depth)
 	t.st.post(func() {
 		prof := j.prof.next(j.plan)
 		if t.onNext != nil {
@@ -271,6 +287,7 @@ func (t *tasks) follow(j *job, next string) {
 // moved into place would leave them half there, half in the hidden staging
 // directory; staging directories are also cleaned up completely.
 func (t *tasks) shutdown() {
+	slog.Debug("tasks shutting down")
 	t.stop()
 	t.host.closeAll()
 	t.worker.Wait()

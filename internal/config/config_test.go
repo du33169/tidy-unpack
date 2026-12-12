@@ -47,6 +47,9 @@ func TestSaveLoadNestedLayout(t *testing.T) {
     "passwords": [],
     "mode": "auto",
     "maxConcurrency": 4
+  },
+  "log": {
+    "enabled": false
   }
 }`
 	if got := strings.TrimSpace(string(b)); got != want {

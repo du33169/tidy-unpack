@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -206,6 +207,7 @@ type Config struct {
 	Behavior     BehaviorSettings     `json:"behavior"`
 	Rule         RuleSettings         `json:"rule"`
 	PasswordBook PasswordBookSettings `json:"passwordBook"`
+	Log          LogSettings          `json:"log"`
 
 	path  string
 	known []string // the passwords in the file when it was last read or written
@@ -242,6 +244,12 @@ type BehaviorSettings struct {
 	// destination, a new complete run is started on it, e.g.
 	// x.tar.gz → x.tar → content.
 	ExtractNestedArchives bool `json:"extractNestedArchives"`
+}
+
+// LogSettings control the log file (see package logx).
+type LogSettings struct {
+	// Enabled writes a log file per process to <exe dir>/logs. Off by default.
+	Enabled bool `json:"enabled"`
 }
 
 // RuleSettings is the auto extraction rule and its per-shape actions.
@@ -395,8 +403,10 @@ func (c *Config) Save() error {
 		}
 	}
 	if err := c.write(); err != nil {
+		slog.Error("saving the settings failed", "path", c.path, "err", err)
 		return err
 	}
+	slog.Debug("settings saved", "path", c.path)
 	c.known = slices.Clone(c.PasswordBook.Passwords)
 	return nil
 }
@@ -409,10 +419,16 @@ func (c *Config) Update(f func(*Config)) error {
 	defer lock(c.path)()
 	d, err := load(c.path)
 	if err != nil {
+		slog.Warn("settings not updated: the file cannot be read", "path", c.path, "err", err)
 		return err
 	}
 	f(d)
-	return d.write()
+	if err := d.write(); err != nil {
+		slog.Error("updating the settings failed", "path", c.path, "err", err)
+		return err
+	}
+	slog.Debug("settings updated", "path", c.path)
+	return nil
 }
 
 // write writes the config atomically, through a temporary file of its own.

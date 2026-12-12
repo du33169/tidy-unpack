@@ -3,6 +3,7 @@ package ui
 import (
 	"image"
 	"image/color"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -204,16 +205,19 @@ func loadFonts() ([]font.FontFace, bool) {
 	for _, name := range []string{"segoeui.ttf", "seguisb.ttf", "segoeuib.ttf", "msyh.ttc", "msyhbd.ttc"} {
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
+			slog.Debug("font not loaded", "font", name, "err", err)
 			continue
 		}
 		fs, err := opentype.ParseCollection(b)
 		if err != nil {
+			slog.Warn("font cannot be parsed", "font", name, "err", err)
 			continue
 		}
 		faces = append(faces, fs...)
 		hasCJK = hasCJK || filepath.Ext(name) == ".ttc"
 	}
 	if !hasCJK {
+		slog.Warn("Microsoft YaHei not found, using the built-in Go fonts", "dir", dir)
 		return nil, false
 	}
 	return append(faces, gofont.Collection()...), true

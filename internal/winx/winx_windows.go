@@ -6,6 +6,7 @@ package winx
 
 import (
 	"errors"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -83,11 +84,14 @@ func Recycle(paths ...string) error {
 		// (WantNukeWarning overrides NoConfirmation for that one)
 		fFlags: fofAllowUndo | fofNoConfirmation | fofWantNukeWarning | fofNoErrorUI,
 	}
+	slog.Debug("recycling", "paths", paths)
 	r, _, _ := procSHFileOpW.Call(uintptr(unsafe.Pointer(&op)))
 	if r != 0 {
+		slog.Warn("recycling failed", "paths", paths, "code", r)
 		return syscall.Errno(r)
 	}
 	if op.fAnyOperationsAborted != 0 {
+		slog.Warn("recycling aborted", "paths", paths)
 		return errors.New("delete operation aborted")
 	}
 	return nil
@@ -101,8 +105,14 @@ func NotifyAssocChanged() {
 
 // OpenURL opens a URL (or folder) with the shell.
 func OpenURL(url string) error {
-	return windows.ShellExecute(0, windows.StringToUTF16Ptr("open"),
+	err := windows.ShellExecute(0, windows.StringToUTF16Ptr("open"),
 		windows.StringToUTF16Ptr(url), nil, nil, windows.SW_SHOWNORMAL)
+	if err != nil {
+		slog.Warn("cannot open", "target", url, "err", err)
+	} else {
+		slog.Debug("opened", "target", url)
+	}
+	return err
 }
 
 // SetHidden marks a path hidden (used for the staging directory).

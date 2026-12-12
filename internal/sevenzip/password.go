@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os/exec"
 	"slices"
 	"sync"
@@ -60,6 +61,8 @@ func FindPassword(ctx context.Context, exe, archivePath string, l Listing, passw
 	// With encrypted headers listing needs the password, so listing is the
 	// test; otherwise something has to be decoded.
 	entry := l.sample()
+	slog.Debug("password book: trying", "archive", archivePath, "passwords", len(passwords),
+		"concurrency", maxConcurrency, "headersEncrypted", l.HeadersEncrypted, "sample", entry)
 	try := func(ctx context.Context, password string) error {
 		if l.HeadersEncrypted {
 			_, err := List(ctx, exe, archivePath, password)
@@ -107,27 +110,34 @@ func FindPassword(ctx context.Context, exe, archivePath string, l Listing, passw
 	wg.Wait()
 	switch {
 	case ok:
+		slog.Info("password book: a password works", "archive", archivePath, "tried", min(int(next.Load()), len(passwords)), "of", len(passwords))
 		return found, nil
 	case ctx.Err() != nil:
+		slog.Debug("password book: canceled", "archive", archivePath)
 		return "", ctx.Err()
 	case other != nil:
+		slog.Warn("password book: passwords could not be tested", "archive", archivePath, "err", other)
 		return "", other
 	case orData.Load():
+		slog.Info("password book: no password works, or the data is damaged", "archive", archivePath, "tried", len(passwords))
 		return "", ErrPasswordOrData
 	}
+	slog.Info("password book: no password works", "archive", archivePath, "tried", len(passwords))
 	return "", ErrPassword
 }
 
 // test decodes and verifies one entry without writing files ("7z t").
 func test(ctx context.Context, exe, archivePath, password, entry string) error {
-	cmd := exec.CommandContext(ctx, exe,
+	args := []string{
 		"t", archivePath,
-		"-p"+pw(password),
+		"-p" + pw(password),
 		"-y",
 		"-bso1", "-bsp0", "-bse2",
 		"-sccUTF-8", "-scsUTF-8",
-		"-spd", "-i!"+entry, // -spd: no wildcards in names
-	)
+		"-spd", "-i!" + entry, // -spd: no wildcards in names
+	}
+	slog.Debug("7z test", "exe", exe, "args", logArgs(args))
+	cmd := exec.CommandContext(ctx, exe, args...)
 	hide(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

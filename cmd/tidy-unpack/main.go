@@ -14,7 +14,9 @@ package main
 import (
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
+	"runtime"
 	"slices"
 
 	"gioui.org/app"
@@ -23,6 +25,7 @@ import (
 	"tidyunpack/internal/appinfo"
 	"tidyunpack/internal/config"
 	"tidyunpack/internal/i18n"
+	"tidyunpack/internal/logx"
 	"tidyunpack/internal/ui"
 	"tidyunpack/internal/winx"
 )
@@ -44,6 +47,19 @@ func main() {
 	cfg, cfgErr := config.Load(*cfgPath)
 	i18n.Set(cfg.UI.Language)
 
+	logErr := error(nil)
+	if cfg.Log.Enabled {
+		logErr = logx.SetEnabled(true)
+	}
+	slog.Info("started", "app", appinfo.Name, "version", ui.Version, "go", runtime.Version(),
+		"os", runtime.GOOS, "arch", runtime.GOARCH, "args", os.Args[1:])
+	slog.Info("settings loaded", "path", *cfgPath, "language", i18n.Current(), "rule", cfg.Rule.Global,
+		"sevenZip", cfg.Integration.SevenZipPath, "passwordMode", cfg.PasswordBook.Mode,
+		"savedPasswords", len(cfg.PasswordBook.Passwords))
+	if cfgErr != nil {
+		slog.Warn("cannot read the settings, using defaults", "path", *cfgPath, "err", cfgErr)
+	}
+
 	if *install || *uninstall {
 		exe, _ := os.Executable()
 		var err error
@@ -54,15 +70,15 @@ func main() {
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			exit(1)
 		}
-		return
+		exit(0)
 	}
 
 	files := flag.Args()
 	// one main window per settings file: another start brings it to the front
 	if len(files) == 0 && !winx.ClaimMain(config.Key(*cfgPath), *openSettings) {
-		return
+		exit(0)
 	}
 
 	if cfgErr != nil {
@@ -70,11 +86,16 @@ func main() {
 		zenity.Warning(i18n.T("Could not read the settings, using defaults:")+"\n"+cfgErr.Error(),
 			zenity.Title(appinfo.Name))
 	}
+	if logErr != nil {
+		// logging stays off for this run
+		zenity.Warning(i18n.T("Cannot create the log file:")+"\n"+logErr.Error(), zenity.Title(appinfo.Name))
+	}
 
 	rule, ok := parseMode(*mode, cfg)
 	if !ok {
+		slog.Error("unknown mode", "mode", *mode)
 		fmt.Fprintf(os.Stderr, "unknown mode %q\n", *mode)
-		os.Exit(2)
+		exit(2)
 	}
 
 	go func() {
@@ -85,12 +106,20 @@ func main() {
 			err = ui.RunTask(cfg, files, rule)
 		}
 		if err != nil {
+			slog.Error("window ended with an error", "err", err)
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			exit(1)
 		}
-		os.Exit(0)
+		exit(0)
 	}()
 	app.Main()
+}
+
+// exit logs the exit, closes the log file and ends the process.
+func exit(code int) {
+	slog.Info("exiting", "code", code)
+	logx.SetEnabled(false)
+	os.Exit(code)
 }
 
 func parseMode(m string, cfg *config.Config) (config.Rule, bool) {

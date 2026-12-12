@@ -5,6 +5,7 @@ package winx
 import (
 	"errors"
 	"hash/fnv"
+	"log/slog"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -66,10 +67,13 @@ func ClaimMain(key string, settings bool) bool {
 		// we were started by the user: let the main window take the foreground
 		procAllowSetFg.Call(asfwAny)
 		procPostMessageW.Call(hwndBroadcast, activateMsg(), wp, keyHash(key))
+		slog.Info("main window already running, asked it to come to the front", "settings", settings)
 		return false
 	}
 	if h != 0 {
 		mainMutex = h
+	} else {
+		slog.Warn("cannot create the main window mutex, running without it", "err", err)
 	}
 	return true // also when the mutex could not be made: run without it
 }

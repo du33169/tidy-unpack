@@ -34,6 +34,9 @@ type settings struct {
 	detectErr      string // why "Detect" found no usable 7z
 	menu           widget.Bool
 	menuErr        string
+	logging        widget.Bool
+	openLogs       widget.Clickable
+	logErr         string // why the log file or folder could not be made
 
 	// extraction
 	rule   widget.Enum
@@ -105,6 +108,7 @@ func (s *settings) load() {
 	}
 	s.del.Value = c.Behavior.DeleteArchiveAfterExtract
 	s.nested.Value = c.Behavior.ExtractNestedArchives
+	s.logging.Value = c.Log.Enabled
 	s.passwords.set(strings.Join(c.PasswordBook.Passwords, "\n"))
 	s.bookMode.Value = string(c.PasswordBook.Mode)
 	s.concurrency.set(strconv.Itoa(c.PasswordBook.MaxConcurrency))

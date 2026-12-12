@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"tidyunpack/internal/config"
 	"tidyunpack/internal/i18n"
+	"tidyunpack/internal/logx"
 	"tidyunpack/internal/sevenzip"
 	"tidyunpack/internal/winx"
 )
@@ -123,8 +125,10 @@ func (s *state) refreshMenu() {
 	menu := winx.ContextMenuState(s.exe)
 	if menu == winx.MenuInstalled && winx.ContextMenuLabelsStale() {
 		// labels are written at install time: keep them in sync silently
-		winx.InstallContextMenu(s.exe)
+		slog.Info("context menu labels are stale, re-installing")
+		winx.InstallContextMenu(s.exe) // logs its errors
 	}
+	slog.Debug("context menu state", "state", menu)
 	s.mu.Lock()
 	s.menu = menu
 	s.mu.Unlock()
@@ -151,8 +155,13 @@ func (s *state) check7z(p string) {
 			s.sz = szStatus{path: p, version: v}
 			if err != nil {
 				s.sz.err = err.Error()
+				slog.Warn("7z is not usable", "path", p, "err", err)
+			} else {
+				slog.Info("7z is usable", "path", p, "version", v)
 			}
 			s.szCancel = nil
+		} else {
+			slog.Debug("7z check superseded", "path", p)
 		}
 		s.mu.Unlock()
 		s.invalidate()
@@ -162,6 +171,7 @@ func (s *state) check7z(p string) {
 // useSevenZip sets p as the 7z path, with the version its caller just
 // checked (not saved: see save / update).
 func (s *state) useSevenZip(p, version string) {
+	slog.Info("7z path set", "path", p, "version", version)
 	s.cfg.Integration.SevenZipPath = p
 	s.mu.Lock()
 	if s.szCancel != nil {
@@ -198,8 +208,10 @@ func (s *state) menuState() winx.MenuState {
 func (s *state) openMainSettings() error {
 	cmd := exec.Command(s.exe, "--settings", "--config", s.cfg.Path())
 	if err := cmd.Start(); err != nil {
+		slog.Error("cannot start the main window", "exe", s.exe, "err", err)
 		return fmt.Errorf("%s %w", T("Could not open the settings:"), err)
 	}
+	slog.Info("main window started on the settings page", "pid", cmd.Process.Pid)
 	return cmd.Process.Release()
 }
 
@@ -234,6 +246,7 @@ func (s *state) addPassword(pw string) {
 	if pw == "" || slices.Contains(s.cfg.PasswordBook.Passwords, pw) {
 		return
 	}
+	slog.Info("password added to the password book", "count", len(s.cfg.PasswordBook.Passwords)+1)
 	s.update(func(c *config.Config) {
 		if b := &c.PasswordBook; !slices.Contains(b.Passwords, pw) {
 			b.Passwords = append(b.Passwords, pw)
@@ -261,14 +274,26 @@ func (s *state) setMenu(on bool, done func(error)) {
 // setTheme switches the color theme; the window loop applies it in the next
 // frame.
 func (s *state) setTheme(t config.Theme) {
+	slog.Info("theme changed", "theme", t)
 	s.cfg.UI.Theme = t
 	s.save()
 	s.invalidate()
 }
 
+// setLogging turns the log file on or off and saves the choice. When the log
+// file cannot be created, nothing changes.
+func (s *state) setLogging(on bool) error {
+	if err := logx.SetEnabled(on); err != nil {
+		return err
+	}
+	s.update(func(c *config.Config) { c.Log.Enabled = on })
+	return nil
+}
+
 // setLanguage switches the UI language, and re-registers the context menu so
 // its labels follow.
 func (s *state) setLanguage(code string) {
+	slog.Info("language changed", "language", code)
 	s.cfg.UI.Language = code
 	s.save()
 	i18n.Set(code)

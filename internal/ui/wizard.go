@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"gioui.org/font"
@@ -83,7 +84,9 @@ func (w *wizard) Layout(gtx C, th *Theme) D {
 		go func() {
 			p, err := zenity.SelectFile(zenity.Title(T("Select 7z.exe")),
 				zenity.FileFilters{{Name: "7z.exe", Patterns: []string{"7z.exe", "7za.exe", "7zz.exe"}, CaseFold: true}})
+			logPick("7z.exe", err)
 			if err == nil && p != "" {
+				slog.Info("wizard: 7z path picked", "path", p)
 				w.st.post(func() { w.path.SetText(p) })
 			}
 		}()
@@ -96,6 +99,7 @@ func (w *wizard) Layout(gtx C, th *Theme) D {
 			w.st.post(func() {
 				w.working = false
 				if err != nil {
+					slog.Warn("wizard: 7z path rejected", "path", p, "err", err)
 					w.errMsg = T("Not a usable 7z executable:") + " " + err.Error()
 					return
 				}
@@ -114,6 +118,7 @@ func (w *wizard) Layout(gtx C, th *Theme) D {
 	if w.finish.Clicked(gtx) && !w.working {
 		// the wizard also runs in task windows: save only the 7-Zip path
 		p := w.st.cfg.Integration.SevenZipPath
+		slog.Info("wizard finished", "sevenZip", p, "contextMenu", w.menu.Value)
 		w.st.update(func(c *config.Config) { c.Integration.SevenZipPath = p })
 		if !w.menu.Value {
 			w.onDone()

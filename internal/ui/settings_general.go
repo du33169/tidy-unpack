@@ -2,6 +2,9 @@ package ui
 
 import (
 	"context"
+	"errors"
+	"log/slog"
+	"os"
 	"strings"
 
 	"gioui.org/layout"
@@ -11,6 +14,7 @@ import (
 	"tidyunpack/internal/archive"
 	"tidyunpack/internal/config"
 	"tidyunpack/internal/i18n"
+	"tidyunpack/internal/logx"
 	"tidyunpack/internal/sevenzip"
 	"tidyunpack/internal/winx"
 )
@@ -33,15 +37,35 @@ func (s *settings) setSevenZip(p string) {
 func (s *settings) updateGeneral(gtx C) (changed bool) {
 	c := s.st.cfg
 	if s.del.Update(gtx) {
+		slog.Info("setting changed", "deleteArchiveAfterExtract", s.del.Value)
 		c.Behavior.DeleteArchiveAfterExtract = s.del.Value
 		changed = true
 	}
 	if s.nested.Update(gtx) {
+		slog.Info("setting changed", "extractNestedArchives", s.nested.Value)
 		c.Behavior.ExtractNestedArchives = s.nested.Value
 		changed = true
 	}
+	if s.logging.Update(gtx) {
+		s.logErr = ""
+		if err := s.st.setLogging(s.logging.Value); err != nil {
+			s.logging.Value = !s.logging.Value
+			s.logErr = T("Cannot create the log file:") + " " + err.Error()
+		}
+	}
+	if s.openLogs.Clicked(gtx) {
+		s.logErr = ""
+		dir := logx.Dir()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			slog.Warn("cannot create the log folder", "path", dir, "err", err)
+			s.logErr = T("Cannot create the log folder:") + " " + err.Error()
+		} else {
+			go winx.OpenURL(dir) // logs its errors
+		}
+	}
 	// the path may have been changed elsewhere (the wizard, "Detect")
 	if s.path.update(gtx, c.Integration.SevenZipPath) {
+		slog.Info("7z path entered", "path", s.path.ed.Text())
 		s.setSevenZip(s.path.ed.Text())
 	}
 	if s.lang.Update(gtx) {
@@ -58,12 +82,15 @@ func (s *settings) updateGeneral(gtx C) (changed bool) {
 		go func() {
 			p, err := zenity.SelectFile(zenity.Title(T("Select 7z.exe")),
 				zenity.FileFilters{{Name: "7z.exe", Patterns: []string{"7z.exe", "7za.exe", "7zz.exe"}, CaseFold: true}})
+			logPick("7z.exe", err)
 			if err == nil && p != "" {
+				slog.Info("7z path picked", "path", p)
 				s.st.post(func() { s.setSevenZip(p) })
 			}
 		}()
 	}
 	if s.detect.Clicked(gtx) && !s.detecting {
+		slog.Info("detecting 7z")
 		s.detecting, s.detectErr = true, ""
 		s.st.background(func() {
 			d, ver, err := sevenzip.Find(context.Background())
@@ -79,6 +106,7 @@ func (s *settings) updateGeneral(gtx C) (changed bool) {
 		})
 	}
 	if s.menu.Update(gtx) {
+		slog.Info("context menu switch toggled", "on", s.menu.Value)
 		s.menuErr = ""
 		s.st.setMenu(s.menu.Value, func(err error) {
 			if err != nil {
@@ -90,6 +118,16 @@ func (s *settings) updateGeneral(gtx C) (changed bool) {
 		s.menu.Value = s.st.menuState() == winx.MenuInstalled
 	}
 	return changed
+}
+
+// logPick logs the outcome of a file dialog (zenity) other than a choice.
+func logPick(what string, err error) {
+	switch {
+	case errors.Is(err, zenity.ErrCanceled):
+		slog.Debug("file dialog canceled", "dialog", what)
+	case err != nil:
+		slog.Warn("file dialog failed", "dialog", what, "err", err)
+	}
 }
 
 // themeChoices are the options of the theme setting, in display order.
@@ -119,7 +157,38 @@ func (s *settings) interfaceCard(gtx C, th *Theme) D {
 			}
 			return th.SegmentedRow(gtx, th.Heading(T("Theme")).Layout, &s.theme, segs, "")
 		},
+		s.logRow(th),
 	)
+}
+
+// logRow: the log file switch, with a button opening the log folder (styled
+// like the folder buttons of the About page).
+func (s *settings) logRow(th *Theme) layout.Widget {
+	return func(gtx C) D {
+		return col(gtx,
+			layout.Rigid(func(gtx C) D {
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx C) D {
+						return col(gtx,
+							layout.Rigid(th.Heading(T("Write a log file")).Layout),
+							vgap(4),
+							layout.Rigid(th.Muted(T("One file per run in the logs folder next to the program; for reporting problems")).Layout),
+						)
+					}),
+					hgap(12),
+					layout.Rigid(func(gtx C) D { return th.Button(gtx, &s.openLogs, btnGhost, T("Open folder")) }),
+					hgap(8),
+					layout.Rigid(func(gtx C) D { return th.Switch(gtx, &s.logging) }),
+				)
+			}),
+			layout.Rigid(func(gtx C) D {
+				if s.logErr == "" {
+					return D{}
+				}
+				return layout.Inset{Top: 6}.Layout(gtx, th.Text(12, colDanger, s.logErr).Layout)
+			}),
+		)
+	}
 }
 
 // integrationCard: 7-Zip and the Explorer context menu.

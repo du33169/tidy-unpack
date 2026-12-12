@@ -3,6 +3,7 @@
 package sevenzip
 
 import (
+	"log/slog"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -83,6 +84,9 @@ func Detect() []Detection {
 		if p := filepath.Join(dir, "7-Zip", "7z.exe"); fsutil.IsFile(p) {
 			add(p, i18n.M("default install location"))
 		}
+	}
+	for _, d := range found {
+		slog.Debug("7z candidate", "path", d.Path, "source", d.Source)
 	}
 	return found
 }

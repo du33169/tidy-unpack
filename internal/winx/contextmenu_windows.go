@@ -4,6 +4,7 @@ package winx
 
 import (
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"golang.org/x/sys/windows/registry"
@@ -113,10 +114,12 @@ func ContextMenuLabelsStale() bool {
 func InstallContextMenu(exe string) error {
 	for _, ext := range archive.MenuExtensions {
 		if err := installFor(ext, exe); err != nil {
+			slog.Error("installing the context menu failed", "ext", ext, "err", err)
 			return fmt.Errorf("%s: %w", ext, err)
 		}
 	}
 	NotifyAssocChanged()
+	slog.Info("context menu installed", "exe", exe, "extensions", len(archive.MenuExtensions))
 	return nil
 }
 
@@ -160,6 +163,7 @@ func UninstallContextMenu() error {
 		deleteTree(registry.CURRENT_USER, classesPath(ext))
 	}
 	NotifyAssocChanged()
+	slog.Info("context menu uninstalled")
 	return nil
 }
 

@@ -3,6 +3,7 @@ package ui
 
 import (
 	"image"
+	"log/slog"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
@@ -70,9 +71,15 @@ func loop(w *app.Window, th *Theme, cfg *config.Config, drain func(), onHWND fun
 				winx.SetRecycleOwner(0)
 				winx.DisableFileDrop(hwnd)
 			}
+			if e.Err != nil {
+				slog.Error("window destroyed with an error", "err", e.Err)
+			} else {
+				slog.Info("window closed")
+			}
 			return e.Err
 		case app.Win32ViewEvent:
 			if e.Valid() {
+				slog.Debug("window created", "hwnd", e.HWND)
 				hwnd = e.HWND
 				iconScale = 0 // set the window icons with the next frame
 				winx.SetRecycleOwner(hwnd)
@@ -180,7 +187,9 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 	if openSettings {
 		m.tab = tabGeneral
 	}
+	slog.Info("main window opening", "settingsPage", openSettings)
 	if needsWizard(m.st) {
+		slog.Info("first run: showing the setup wizard")
 		m.wizard = newWizard(m.st, func() {
 			m.wizard = nil
 			m.settings.load()
@@ -194,6 +203,7 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 	return loop(w, m.th, cfg, m.st.drain,
 		func(hwnd uintptr) {
 			winx.OnActivate(hwnd, config.Key(cfg.Path()), func(settings bool) {
+				slog.Info("activated by another start", "settingsPage", settings)
 				select {
 				case activations <- settings:
 				default:
@@ -215,6 +225,7 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 					select {
 					case drops <- p:
 					default:
+						slog.Warn("dropped files ignored: too many drops pending", "files", len(p))
 					}
 					w.Invalidate()
 				},
@@ -222,6 +233,7 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 			ok := false
 			w.Run(func() { ok = winx.RegisterDropTarget(hwnd, h) })
 			if !ok { // e.g. elevated: plain WM_DROPFILES, without hover feedback
+				slog.Warn("OLE drop target not registered, using WM_DROPFILES")
 				winx.EnableFileDrop(hwnd, h.Drop)
 			}
 		},
@@ -230,7 +242,10 @@ func RunMain(cfg *config.Config, openSettings bool) error {
 			for {
 				select {
 				case p := <-drops:
-					if m.wizard == nil {
+					if m.wizard != nil {
+						slog.Info("dropped files ignored while the setup wizard is shown", "files", len(p))
+					} else {
+						slog.Info("files dropped", "files", p)
 						m.showTab(tabHome)
 						m.st.drag.Store(0)
 						m.home.AddFiles(p)

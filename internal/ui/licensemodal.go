@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"image"
+	"log/slog"
 	"strings"
 
 	"gioui.org/layout"
@@ -32,10 +33,12 @@ type licenseEntry struct {
 func licenseManifest() []licenseEntry {
 	b, err := licenseFS.ReadFile("licenses/manifest.json")
 	if err != nil {
+		slog.Warn("license manifest not embedded", "err", err)
 		return nil
 	}
 	var es []licenseEntry
-	if json.Unmarshal(b, &es) != nil {
+	if err := json.Unmarshal(b, &es); err != nil {
+		slog.Warn("license manifest cannot be decoded", "err", err)
 		return nil
 	}
 	return es
@@ -44,6 +47,7 @@ func licenseManifest() []licenseEntry {
 func licenseText(file string) string {
 	b, err := licenseFS.ReadFile("licenses/" + file)
 	if err != nil {
+		slog.Warn("license text not embedded", "file", file, "err", err)
 		return T("License text is not available.")
 	}
 	return strings.ReplaceAll(string(b), "\r\n", "\n")

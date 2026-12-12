@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"regexp"
@@ -66,8 +67,10 @@ func Version(ctx context.Context, exe string) (string, error) {
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if m := reVersion.FindSubmatch(out); m != nil {
+		slog.Debug("7z version", "exe", exe, "version", string(m[1]))
 		return string(m[1]), nil
 	}
+	slog.Debug("7z version check failed", "exe", exe, "err", err, "ctxErr", ctx.Err())
 	var exit *exec.ExitError
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -86,19 +89,23 @@ func Version(ctx context.Context, exe string) (string, error) {
 func Find(ctx context.Context) (d Detection, version string, err error) {
 	cands := Detect()
 	if len(cands) == 0 {
+		slog.Warn("7z detection: no candidate found")
 		return Detection{}, "", errors.New(i18n.T("7-Zip was not found in PATH, the registry or the default install location."))
 	}
 	var why []string
 	for _, c := range cands {
 		v, err := Version(ctx, c.Path)
 		if err == nil {
+			slog.Info("7z detected", "path", c.Path, "source", c.Source, "version", v)
 			return c, v, nil
 		}
 		if ctx.Err() != nil {
 			return Detection{}, "", ctx.Err()
 		}
+		slog.Info("7z candidate rejected", "path", c.Path, "source", c.Source, "err", err)
 		why = append(why, fmt.Sprintf("%s (%s): %v", c.Path, i18n.T(c.Source), err))
 	}
+	slog.Warn("7z detection: no usable candidate", "candidates", len(cands))
 	return Detection{}, "", errors.New(i18n.T("No usable 7-Zip was found:") + "\n" + strings.Join(why, "\n"))
 }
 
@@ -113,6 +120,8 @@ func Extract(ctx context.Context, exe, archivePath, outDir, password string, pro
 		"-bso0", "-bsp1", "-bse2",
 		"-sccUTF-8", "-scsUTF-8",
 	}
+	slog.Debug("7z extract", "exe", exe, "args", logArgs(args), "withPassword", password != "")
+	start := time.Now()
 	cmd := exec.CommandContext(ctx, exe, args...)
 	hide(cmd)
 	cmd.Stdin = nil
@@ -120,15 +129,27 @@ func Extract(ctx context.Context, exe, archivePath, outDir, password string, pro
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		slog.Error("7z extract: cannot create the output pipe", "err", err)
 		return err
 	}
 	if err := cmd.Start(); err != nil {
+		slog.Error("7z extract: cannot start 7z", "exe", exe, "err", err)
 		return fmt.Errorf("%s: %w", i18n.T("Failed to start 7z"), err)
 	}
 	readProgress(stdout, progress)
 	if err := cmd.Wait(); err != nil {
-		return cmdError(ctx, err, stderr.String())
+		cerr := cmdError(ctx, err, stderr.String())
+		switch {
+		case ctx.Err() != nil:
+			slog.Info("7z extract canceled", "archive", archivePath)
+		case errors.Is(cerr, ErrPassword):
+			slog.Info("7z extract: password missing or wrong", "archive", archivePath, "maybeDamaged", errors.Is(cerr, ErrPasswordOrData))
+		default:
+			slog.Warn("7z extract failed", "archive", archivePath, "exitErr", err, "stderr", firstLines(stderr.String(), 20))
+		}
+		return cerr
 	}
+	slog.Debug("7z extract done", "archive", archivePath, "duration", time.Since(start).Round(time.Millisecond))
 	if progress != nil {
 		progress(100)
 	}

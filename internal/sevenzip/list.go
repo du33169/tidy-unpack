@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,15 +28,21 @@ type Entry struct {
 
 // List lists the archive without extracting it ("7z l -slt").
 func List(ctx context.Context, exe, archivePath, password string) ([]Entry, error) {
-	cmd := exec.CommandContext(ctx, exe, "l", "-slt", "-ba", "-p"+pw(password), "-sccUTF-8", "-scsUTF-8", archivePath)
+	args := []string{"l", "-slt", "-ba", "-p" + pw(password), "-sccUTF-8", "-scsUTF-8", archivePath}
+	slog.Debug("7z list", "exe", exe, "args", logArgs(args), "withPassword", password != "")
+	cmd := exec.CommandContext(ctx, exe, args...)
 	hide(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, cmdError(ctx, err, stderr.String())
+		err = cmdError(ctx, err, stderr.String())
+		slog.Debug("7z list failed", "archive", archivePath, "err", err)
+		return nil, err
 	}
-	return parseListing(bytes.NewReader(out)), nil
+	entries := parseListing(bytes.NewReader(out))
+	slog.Debug("7z list done", "archive", archivePath, "entries", len(entries))
+	return entries, nil
 }
 
 func pw(p string) string {
@@ -42,6 +50,18 @@ func pw(p string) string {
 		return noPassword
 	}
 	return p
+}
+
+// logArgs returns a copy of 7z arguments fit for the log: the password
+// switch is masked.
+func logArgs(args []string) []string {
+	out := slices.Clone(args)
+	for i, a := range out {
+		if strings.HasPrefix(a, "-p") {
+			out[i] = "-p***"
+		}
+	}
+	return out
 }
 
 func cmdError(ctx context.Context, err error, stderr string) error {

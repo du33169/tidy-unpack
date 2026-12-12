@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image/color"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -314,11 +315,15 @@ func (p *planner) inspected(it *planItem, an engine.Analysis, listing sevenzip.L
 	case errors.Is(err, sevenzip.ErrPassword):
 		it.locked = true
 		if it.password != "" {
+			slog.Info("preview: the password does not open the archive", "archive", it.set.First, "maybeDamaged", errors.Is(err, sevenzip.ErrPasswordOrData))
 			it.pwErr = wrongPasswordText(err)
+		} else {
+			slog.Info("preview: the names are encrypted, password needed", "archive", it.set.First)
 		}
 		it.password, it.typed = "", false
 		return
 	case err != nil:
+		slog.Error("preview: cannot list the archive", "archive", it.set.First, "err", err)
 		it.err = err.Error()
 		return
 	}
@@ -347,6 +352,8 @@ func (p *planner) inspected(it *planItem, an engine.Analysis, listing sevenzip.L
 	k := engine.KeepFor(act, len(an.Chain))
 	it.setKeep(k)
 	it.mode = matchMode(k, &an, planMode(act))
+	slog.Info("preview: archive listed", "archive", it.set.First, "shape", an.Shape.String(),
+		"chain", an.Chain, "encrypted", an.Encrypted, "action", act)
 }
 
 // check tests passwords on an archive whose names could be read (it.listing
@@ -372,14 +379,17 @@ func (p *planner) check(it *planItem, passwords []string, typed bool) {
 			it.checking, it.tryingBook = false, false
 			switch {
 			case err == nil:
+				slog.Info("preview: password works", "archive", set.First, "typed", typed)
 				it.password, it.typed, it.unverified = found, typed, false
 			case !typed:
 				it.bookTried = true
 			case errors.Is(err, sevenzip.ErrPassword):
+				slog.Info("preview: typed password is wrong", "archive", set.First)
 				it.pwErr = wrongPasswordText(err)
 			default:
 				// a damaged archive or 7z failing: extraction checks the
 				// password and reports what is wrong
+				slog.Warn("preview: cannot check the typed password, taking it unchecked", "archive", set.First, "err", err)
 				it.password, it.typed, it.unverified, it.checkErr = passwords[0], true, true, true
 			}
 		})
@@ -398,6 +408,7 @@ func (p *planner) submitPassword(it *planItem, submit bool) {
 			p.inspect(it)
 		}
 	case !it.listing.Testable():
+		slog.Debug("preview: password taken unchecked, the format cannot be tested quickly", "archive", it.set.First)
 		it.password, it.typed, it.unverified = pw, pw != "", true
 	case submit && pw != "":
 		p.check(it, []string{pw}, true)
@@ -452,7 +463,9 @@ func (p *planner) pickFiles() {
 				{Name: T("Archives"), Patterns: exts, CaseFold: true},
 				{Name: T("All files"), Patterns: []string{"*.*"}},
 			})
+		logPick("archives", err)
 		if err == nil && len(files) > 0 {
+			slog.Info("archives picked", "files", files)
 			p.st.post(func() { p.Add(files) })
 		}
 	}()
@@ -468,7 +481,10 @@ func (p *planner) pickDest() {
 		if start != "" {
 			opts = append(opts, zenity.Filename(start+`\`))
 		}
-		if dir, err := zenity.SelectFile(opts...); err == nil && dir != "" {
+		dir, err := zenity.SelectFile(opts...)
+		logPick("destination", err)
+		if err == nil && dir != "" {
+			slog.Info("destination picked", "dir", dir)
 			p.st.post(func() { p.dest = dir })
 		}
 	}()
@@ -567,6 +583,8 @@ func (p *planner) update(gtx C) {
 			opt.Continue = &cont
 		}
 		p.items, p.cur, p.added = nil, 0, nil
+		slog.Info("extract clicked in the preview", "items", len(items), "dest", p.dest,
+			"deleteOriginal", opt.DeleteOriginal, "continuous", opt.Continue != nil && *opt.Continue)
 		p.onExtract(items, p.dest, opt)
 	}
 }

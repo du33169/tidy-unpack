@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -49,13 +50,16 @@ type Result struct {
 // Check fetches the latest release and compares it with current (the app
 // version without "v", e.g. "1.2.3", a pseudo-version or "dev").
 func Check(ctx context.Context, current string) (Result, error) {
+	slog.Debug("checking for updates", "url", LatestURL, "current", current)
 	rel, err := Latest(ctx, current)
 	if err != nil {
+		slog.Warn("update check failed", "err", err)
 		return Result{}, err
 	}
 	cur := "v" + strings.TrimPrefix(current, "v")
 	r := Result{Release: rel, Comparable: semver.IsValid(cur)}
 	r.Newer = r.Comparable && semver.Compare(rel.Tag, cur) > 0
+	slog.Info("update check done", "latest", rel.Tag, "current", current, "newer", r.Newer, "comparable", r.Comparable)
 	return r, nil
 }
 

@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -144,12 +145,22 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 		ids[i], _ = fileID(v) // nil: unknown, never deleted
 	}
 
+	log := slog.With("archive", set.First)
+	log.Info("run started", "volumes", len(set.Volumes), "dest", dest, "rule", r.opt.Rule,
+		"planned", plan.Keep != nil, "withPassword", plan.Password != "")
+
 	staging, err := os.MkdirTemp(dest, "."+appinfo.ID+"-")
 	if err != nil {
+		log.Error("cannot create the staging folder", "dest", dest, "err", err)
 		return res, fmt.Errorf("%s: %w", i18n.T("Cannot create a temporary folder in {{.Dir}}", "Dir", dest), err)
 	}
+	log.Debug("staging folder created", "path", staging)
 	winx.SetHidden(staging)
-	defer os.RemoveAll(staging)
+	defer func() {
+		if err := os.RemoveAll(staging); err != nil {
+			log.Warn("cannot remove the staging folder", "path", staging, "err", err)
+		}
+	}()
 
 	extractDir := filepath.Join(staging, "x")
 	outDir := filepath.Join(staging, "o")
@@ -164,8 +175,10 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 	root := extractDir
 	an, err := Analyze(root)
 	if err != nil {
+		log.Warn("cannot classify the extracted content", "err", err)
 		return res, err
 	}
+	log.Info("content classified", "shape", an.Shape.String(), "chain", an.Chain)
 
 	// 3. decide
 	act := cfg.Resolve(r.opt.Rule, an.Shape)
@@ -176,7 +189,11 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 	var keep Keep
 	if plan.Keep != nil && plan.ChainLen == len(an.Chain) {
 		keep = *plan.Keep
+		log.Debug("layout from the preview", "keep", keep)
 	} else if act == config.ActAsk {
+		if plan.Keep != nil {
+			log.Info("the preview's layout no longer fits the content, asking", "previewChain", plan.ChainLen, "chain", len(an.Chain))
+		}
 		req := LayoutRequest{
 			ArchivePath:    set.First,
 			ArchiveName:    name,
@@ -188,32 +205,40 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 		var ok bool
 		keep, deleteOrig, ok = r.opt.Prompter.ChooseLayout(req)
 		if !ok {
+			log.Info("layout choice canceled by the user")
 			return res, ErrCanceled
 		}
+		log.Info("layout chosen by the user", "keep", keep, "deleteOriginal", deleteOrig)
 	} else {
 		keep = KeepFor(act, len(an.Chain))
+		log.Info("layout from the rule", "action", act, "keep", keep)
 	}
 
 	// 4. build the final shape inside staging, then move into place
 	payload := filepath.Join(append([]string{root}, an.Chain...)...)
 	target := filepath.Join(append([]string{outDir}, keep.Components(name, an.Chain)...)...)
 	if err := os.MkdirAll(target, 0o755); err != nil {
+		log.Error("cannot create the layout folder", "path", target, "err", err)
 		return res, err
 	}
 	entries, err := os.ReadDir(payload)
 	if err != nil {
+		log.Error("cannot read the extracted content", "path", payload, "err", err)
 		return res, err
 	}
 	for _, e := range entries {
 		if err := os.Rename(filepath.Join(payload, e.Name()), filepath.Join(target, e.Name())); err != nil {
+			log.Error("cannot move an extracted item into the layout", "item", e.Name(), "err", err)
 			return res, err
 		}
 	}
 	if err := removeChain(root, an.Chain); err != nil {
+		log.Error("cannot remove the dropped wrapper folders", "err", err)
 		return res, err
 	}
 	tops, err := os.ReadDir(outDir)
 	if err != nil {
+		log.Error("cannot read the layout folder", "path", outDir, "err", err)
 		return res, err
 	}
 	pl := &placer{r: r, volumes: set.Volumes}
@@ -221,17 +246,25 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 		out, err := pl.place(filepath.Join(outDir, e.Name()), filepath.Join(dest, e.Name()))
 		res.Deleted = res.Deleted || len(pl.recycled) > 0
 		if err != nil {
+			if !errors.Is(err, ErrCanceled) {
+				log.Error("cannot place an item", "item", e.Name(), "dest", dest, "err", err)
+			}
 			return res, err
 		}
 		if out != "" {
+			log.Debug("item placed", "path", out)
 			res.Outputs = append(res.Outputs, out)
+		} else {
+			log.Debug("item not placed: the existing one is kept", "item", e.Name())
 		}
 	}
+	log.Info("content placed", "outputs", res.Outputs)
 
 	// canceled while placing (placing itself is not interrupted: stopping
 	// halfway would leave a partly old, partly new destination): keep what
 	// was placed, but never delete the original after a cancel
 	if err := ctx.Err(); err != nil {
+		log.Info("run canceled after placing; the original archive is kept")
 		return res, err
 	}
 
@@ -252,19 +285,30 @@ func (r *Runner) RunPlan(ctx context.Context, set archive.Set, plan Plan, report
 			}
 		}
 		if err := recycle(del...); err != nil {
+			log.Error("cannot recycle the original archive", "volumes", del, "err", err)
 			return res, fmt.Errorf("%s: %w", i18n.T("Extracted, but deleting the original failed"), err)
+		}
+		if len(del) > 0 {
+			log.Info("original archive recycled", "volumes", del)
 		}
 		res.Deleted = res.Deleted || len(del) > 0
 		if len(changed) > 0 {
+			log.Warn("original archive changed during extraction, not deleted", "volumes", changed)
 			return res, errors.New(i18n.T("Extracted, but the original archive was changed meanwhile and was not deleted: {{.Files}}",
 				"Files", strings.Join(changed, ", ")))
 		}
+	} else if deleteOrig {
+		log.Info("original archive kept: the user kept a volume over new content")
 	}
 	cont := cfg.Behavior.ExtractNestedArchives
 	if plan.Continue != nil {
 		cont = *plan.Continue
 	}
 	res.Next = nextArchive(res.Outputs, dest, cont)
+	if res.Next != "" {
+		log.Info("continuous extraction: next archive", "next", res.Next)
+	}
+	log.Info("run finished", "outputs", len(res.Outputs), "deleted", res.Deleted)
 	report(i18n.T("Done"), 100)
 	return res, nil
 }
@@ -352,17 +396,22 @@ func (r *Runner) extract(ctx context.Context, archivePath, outDir, password stri
 					return pw, nil
 				}
 				bookFailed = true // still offered: the dialog says they were tried
+			} else {
+				slog.Debug("password book not tried: passwords cannot be tested quickly", "archive", archivePath)
 			}
 		}
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
 		report(i18n.T("Waiting for the password"), -1)
+		slog.Info("asking for the password", "archive", archivePath, "retry", asked, "maybeDamaged", maybeDamaged, "bookTried", bookFailed)
 		pw, sv, ok := r.opt.Prompter.Password(PasswordRequest{ArchiveName: displayName, Retry: asked,
 			MaybeDamaged: maybeDamaged, Choices: choices, BookTried: bookFailed, CanSave: book.InUse(), Save: save})
 		if !ok {
+			slog.Info("password prompt canceled by the user", "archive", archivePath)
 			return "", ErrCanceled
 		}
+		slog.Debug("password entered", "archive", archivePath, "save", sv)
 		asked, save = true, sv && book.InUse()
 		if save {
 			toSave = pw
@@ -374,6 +423,9 @@ func (r *Runner) extract(ctx context.Context, archivePath, outDir, password stri
 	if password == "" {
 		probe()
 		needed = listing.NeedsPassword()
+		if needed {
+			slog.Info("archive is encrypted", "archive", archivePath, "headersEncrypted", listing.HeadersEncrypted)
+		}
 	}
 	for {
 		if needed {
@@ -394,11 +446,13 @@ func (r *Runner) extract(ctx context.Context, archivePath, outDir, password stri
 		err := sevenzip.Extract(ctx, exe, archivePath, outDir, password,
 			func(p int) { report(stage, p) })
 		if err == nil && toSave != "" {
+			slog.Info("saving the password that worked to the password book", "archive", archivePath)
 			r.savePassword(toSave)
 		}
 		if !errors.Is(err, sevenzip.ErrPassword) {
 			return err
 		}
+		slog.Info("extraction needs another password", "archive", archivePath, "maybeDamaged", errors.Is(err, sevenzip.ErrPasswordOrData))
 		needed = true
 		maybeDamaged = errors.Is(err, sevenzip.ErrPasswordOrData)
 	}
@@ -441,14 +495,19 @@ func (p *placer) place(src, dst string) (string, error) {
 	renameTo := ""
 	if mode == "" {
 		renameTo = uniqueName(dst)
+		slog.Info("destination exists, asking", "target", dst)
 		choice, all, ok := p.r.opt.Prompter.Conflict(ConflictRequest{Target: dst, RenameTo: renameTo})
 		if !ok {
+			slog.Info("conflict prompt canceled by the user", "target", dst)
 			return "", ErrCanceled
 		}
+		slog.Info("conflict answered", "target", dst, "choice", choice, "applyToAll", all)
 		if all {
 			p.r.sticky = choice
 		}
 		mode = choice
+	} else {
+		slog.Info("destination exists, using the earlier answer", "target", dst, "choice", mode)
 	}
 	switch mode {
 	case config.ConflictOverwrite, config.ConflictSkip:
@@ -530,10 +589,13 @@ func (p *placer) merge(src, dst string, overwrite bool) (bool, error) {
 // archive being extracted: the user decides, even after "apply to all".
 func (p *placer) askSource(src, dst, v string) (string, error) {
 	renameTo := uniqueName(dst)
+	slog.Info("destination is or holds the archive itself, asking", "target", dst, "volume", v)
 	choice, _, ok := p.r.opt.Prompter.Conflict(ConflictRequest{Target: dst, RenameTo: renameTo, Source: v})
 	if !ok {
+		slog.Info("conflict prompt canceled by the user", "target", dst)
 		return "", ErrCanceled
 	}
+	slog.Info("conflict about the archive answered", "target", dst, "choice", choice)
 	switch choice {
 	case config.ConflictReplace:
 		return dst, p.replace(src, dst)
@@ -556,8 +618,10 @@ func (p *placer) replace(src, dst string) error {
 		}
 	}
 	if err := recycle(dst); err != nil {
+		slog.Error("cannot recycle the existing item", "path", dst, "err", err)
 		return fmt.Errorf("%s: %w", i18n.T("Cannot delete the old {{.Path}}", "Path", dst), err)
 	}
+	slog.Info("existing item recycled to be replaced", "path", dst, "archiveVolumes", gone)
 	p.recycled = append(p.recycled, gone...)
 	return os.Rename(src, dst)
 }

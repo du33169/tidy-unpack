@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"log/slog"
+
 	"gioui.org/app"
 	"gioui.org/io/system"
 	"gioui.org/layout"
@@ -34,10 +36,12 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 	t := newTasks(st, host)
 	var close widget.Clickable
 	closing := false
+	reported := false // the failures were logged
 	started := false
 	var plan *planner
 
 	big := needsChoice(cfg, rule)
+	slog.Info("task window opening", "files", files, "rule", rule, "preview", big)
 	if big {
 		w.Option(app.Title(appName), app.Size(880, 640), app.MinSize(640, 480))
 	} else {
@@ -54,9 +58,11 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 			return
 		}
 		if plan != nil { // preview already open: just add the files
+			slog.Info("files added to the open preview", "files", files)
 			plan.addWith(files, prof)
 			return
 		}
+		slog.Info("showing the preview", "files", files)
 		if !big { // the preview needs the larger window
 			big = true
 			w.Option(app.Size(880, 640), app.MinSize(640, 480))
@@ -66,6 +72,7 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 		plan = newPlanner(st, func() *profile { return newProfile(st.cfg, rule) })
 		plan.compact = true
 		plan.onExtract = func(items []*planItem, dest string, opt batchOptions) {
+			slog.Info("preview confirmed", "items", len(items), "dest", dest)
 			plan = nil
 			started = true
 			t.AddItems(items, dest, opt)
@@ -90,6 +97,7 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 	var openSettings widget.Clickable
 	openErr := ""
 	if needsWizard(st) {
+		slog.Info("first run: showing the setup wizard before extracting")
 		// the wizard drew itself in the frame it finished in: draw what follows
 		wiz = newWizard(st, func() { wiz = nil; start(); st.invalidate() })
 	} else {
@@ -102,6 +110,7 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 			if sz.version != "" {
 				start()
 			} else {
+				slog.Error("task stopped: 7z is not usable", "path", sz.path, "err", sz.err)
 				unusable = &sz
 			}
 		}
@@ -147,8 +156,13 @@ func RunTask(cfg *config.Config, files []string, rule config.Rule) error {
 			// everything succeeded: close right away, no "All done" screen;
 			// the window stays open only when something failed
 			if finished && failed == 0 && total > 0 && !closing {
+				slog.Info("all jobs done, closing the task window", "jobs", total)
 				closing = true
 				go w.Perform(system.ActionClose)
+			}
+			if finished && failed > 0 && !reported {
+				slog.Warn("jobs finished with failures, the task window stays open", "jobs", total, "failed", failed)
+				reported = true
 			}
 			return layout.UniformInset(22).Layout(gtx, func(gtx C) D {
 				title := T("Extracting {{.Current}} of {{.Total}}", "Current", min(done+1, total), "Total", total)
