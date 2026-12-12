@@ -101,8 +101,10 @@ func loop(w *app.Window, th *Theme, cfg *config.Config, drain func(), onHWND fun
 					winx.SetWindowIcons(h, func(side int) image.Image { return rasterizeBrand(side) })
 				})
 			}
+			th.room.begin(gtx)
 			paintBg(gtx)
 			frame(gtx)
+			th.room.end(gtx)
 			e.Frame(gtx.Ops)
 		}
 	}

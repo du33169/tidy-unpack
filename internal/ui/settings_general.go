@@ -110,7 +110,7 @@ func (s *settings) interfaceCard(gtx C, th *Theme) D {
 			for _, l := range i18n.Languages {
 				segs = append(segs, segment{l.Code, l.Native})
 			}
-			return th.SegmentedRow(gtx, th.Heading(T("Language")).Layout, &s.lang, segs, "")
+			return th.DropdownRow(gtx, th.Heading(T("Language")).Layout, &s.lang, segs, "")
 		},
 		func(gtx C) D {
 			segs := make([]segment, len(themeChoices))

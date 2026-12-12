@@ -26,7 +26,7 @@ type settings struct {
 	pressTag  bool // the target of the presses on the page (see Layout)
 
 	// general
-	lang           widget.Enum
+	lang           dropdown
 	theme          widget.Enum
 	path           commitField
 	browse, detect widget.Clickable
@@ -37,8 +37,8 @@ type settings struct {
 
 	// extraction
 	rule   widget.Enum
-	shapes [4]widget.Enum
-	shown  [4]widget.Enum // read-only display of the effective action
+	shapes [4]dropdown
+	shown  [4]dropdown // read-only display of the effective action
 	del    widget.Bool
 	nested widget.Bool
 

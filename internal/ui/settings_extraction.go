@@ -112,11 +112,11 @@ func (s *settings) extractionCard(gtx C, th *Theme) D {
 }
 
 func (s *settings) shapeGroup(gtx C, th *Theme, i int, shape config.Shape, title, hint string, custom bool) D {
-	enum := &s.shapes[i]
+	dd := &s.shapes[i]
 	if !custom {
 		// show the effective action, read-only
-		enum = &s.shown[i]
-		enum.Value = string(s.st.cfg.Resolve(s.st.cfg.Rule.Global, shape))
+		dd = &s.shown[i]
+		dd.Value = string(s.st.cfg.Resolve(s.st.cfg.Rule.Global, shape))
 		gtx = gtx.Disabled()
 	}
 	actions := config.ActionsFor(shape)
@@ -124,7 +124,7 @@ func (s *settings) shapeGroup(gtx C, th *Theme, i int, shape config.Shape, title
 	for i, a := range actions {
 		segs[i] = segment{string(a), T(config.ActionLabel(a))}
 	}
-	desc := shapeDesc(shape, config.Action(enum.Value))
+	desc := shapeDesc(shape, config.Action(dd.Value))
 	heading := func(gtx C) D {
 		return row(gtx,
 			layout.Rigid(th.Body(title).Layout),
@@ -132,5 +132,5 @@ func (s *settings) shapeGroup(gtx C, th *Theme, i int, shape config.Shape, title
 			layout.Rigid(th.Small(hint).Layout),
 		)
 	}
-	return th.SegmentedRow(gtx, heading, enum, segs, desc)
+	return th.DropdownRow(gtx, heading, dd, segs, desc)
 }

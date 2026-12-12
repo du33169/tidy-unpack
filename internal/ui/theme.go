@@ -126,6 +126,7 @@ func rgb(c uint32) color.NRGBA {
 type Theme struct {
 	*material.Theme
 	dark bool // the dark palette is applied
+	room popupRoom
 }
 
 // systemDark is the app mode of Windows, kept up to date by watchSystemTheme.

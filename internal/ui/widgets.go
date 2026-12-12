@@ -350,13 +350,19 @@ func (t *Theme) Segmented(gtx C, enum *widget.Enum, segs []segment) D {
 // always right-aligned. The selected option's description (if any) is shown
 // below.
 func (t *Theme) SegmentedRow(gtx C, title layout.Widget, enum *widget.Enum, segs []segment, desc string) D {
+	return t.controlRow(gtx, title, func(gtx C) D { return t.Segmented(gtx, enum, segs) }, desc)
+}
+
+// controlRow is the layout of SegmentedRow for any control whose size does
+// not depend on the constraints.
+func (t *Theme) controlRow(gtx C, title, control layout.Widget, desc string) D {
 	w := gtx.Constraints.Max.X
 
 	// measure the control at its natural width; it does not depend on the constraints
 	sgtx := gtx
 	sgtx.Constraints = layout.Constraints{Max: image.Pt(1<<24, gtx.Constraints.Max.Y)}
 	m := op.Record(gtx.Ops)
-	sd := t.Segmented(sgtx, enum, segs)
+	sd := control(sgtx)
 	segCall := m.Stop()
 
 	tgtx := gtx
