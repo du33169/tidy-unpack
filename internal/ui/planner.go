@@ -789,7 +789,7 @@ func (p *planner) passwordLine(gtx C, th *Theme, it *planItem) D {
 							return D{}
 						}
 						return layout.Inset{Left: 12}.Layout(gtx, func(gtx C) D {
-							return it.in.layoutSave(gtx, th, T("Save to the password book"))
+							return it.in.layoutSave(gtx, th, T("Add to the password book"))
 						})
 					}),
 				)

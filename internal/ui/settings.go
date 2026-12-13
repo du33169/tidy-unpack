@@ -76,7 +76,7 @@ func (p settingsPage) subtitle() string {
 	case pageExtraction:
 		return T("How the content of an archive is placed in the destination.")
 	case pagePasswords:
-		return T("Passwords tried or offered when an archive is encrypted.")
+		return T("Passwords saved in advance for encrypted archives.")
 	}
 	return T("Language, theme, 7-Zip integration and what happens around an extraction.")
 }

@@ -155,7 +155,7 @@ func TestPasswordBookCard(t *testing.T) {
 	}
 
 	// without automatic tries the number of attempts is locked; the list is not
-	click(T("Choose from a list"))
+	click(T("Select manually"))
 	typeIn(&s.concurrency, "3")
 	enter()
 	if got := saved().MaxConcurrency; got != 5 {
@@ -205,9 +205,9 @@ func TestPasswordBookCard(t *testing.T) {
 	}
 	// on another control: it works, and the field is committed
 	typeIn(&s.passwords, "tt")
-	click(T("Off"))
+	click(T("Disabled"))
 	if c := saved(); !slices.Equal(c.Passwords, []string{"tt"}) || c.Mode != config.PasswordOff {
-		t.Errorf("passwords %q, mode %q after clicking Off, want tt and off", c.Passwords, c.Mode)
+		t.Errorf("passwords %q, mode %q after clicking Disabled, want tt and disabled", c.Passwords, c.Mode)
 	}
 }
 
@@ -230,7 +230,7 @@ func TestSettingsPages(t *testing.T) {
 		has, hasNot string
 	}{
 		{pageExtraction, "Auto extraction rule", "Continuous extraction"},
-		{pagePasswords, "Maximum simultaneous attempts", "Explorer context menu"},
+		{pagePasswords, "Passwords tried in parallel", "Explorer context menu"},
 		{pageGeneral, "Continuous extraction", "Auto extraction rule"},
 	} {
 		ops.Reset()

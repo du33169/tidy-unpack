@@ -192,7 +192,7 @@ func TestRunNotTestable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(asked, []bool{false}) || slices.Contains(stages, i18n.T("Trying the password book")) {
+	if !reflect.DeepEqual(asked, []bool{false}) || slices.Contains(stages, i18n.T("Trying saved passwords")) {
 		t.Errorf("asked %v, stages %v", asked, stages)
 	}
 	if !reflect.DeepEqual(choices, cfg.PasswordBook.Passwords) {
@@ -277,7 +277,7 @@ func TestPromptChoices(t *testing.T) {
 		if len(reqs) != 1 || !slices.Equal(reqs[0].Choices, want) || reqs[0].BookTried != tried {
 			t.Errorf("%+v: requests %+v", c, reqs)
 		}
-		if got := slices.Contains(stages, i18n.T("Trying the password book")); got != tried {
+		if got := slices.Contains(stages, i18n.T("Trying saved passwords")); got != tried {
 			t.Errorf("%+v: book tried %v", c, got)
 		}
 	}
@@ -465,7 +465,7 @@ func TestNoExtractionWithoutPassword(t *testing.T) {
 				}
 				first := i18n.T("Waiting for the password")
 				if book != nil {
-					first = i18n.T("Trying the password book")
+					first = i18n.T("Trying saved passwords")
 				}
 				if len(stages) == 0 || stages[0] != first {
 					t.Errorf("stages %v, want %q first", stages, first)

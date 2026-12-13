@@ -259,7 +259,7 @@ func (m *passwordModal) layout(gtx C, th *Theme) D {
 						return D{}
 					}
 					return layout.Inset{Top: 10}.Layout(gtx, func(gtx C) D {
-						return m.in.layoutSave(gtx, th, T("Save the password to the password book after a successful extraction"))
+						return m.in.layoutSave(gtx, th, T("Add this password to the password book after a successful extraction"))
 					})
 				}),
 				vgap(16),

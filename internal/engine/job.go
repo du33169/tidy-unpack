@@ -391,7 +391,7 @@ func (r *Runner) extract(ctx context.Context, archivePath, outDir, password stri
 			bookTried = true
 			probe()
 			if listing.Testable() {
-				report(i18n.T("Trying the password book"), -1)
+				report(i18n.T("Trying saved passwords"), -1)
 				if pw, err := FindPassword(ctx, exe, archivePath, listing, book); err == nil {
 					return pw, nil
 				}

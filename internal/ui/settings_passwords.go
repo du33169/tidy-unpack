@@ -18,10 +18,10 @@ var bookModeChoices = []struct {
 	label, desc string
 }{
 	{config.PasswordAuto, M("Try automatically"),
-		M("Try the saved passwords before asking. Where a password cannot be checked quickly, they are offered in a drop-down list instead.")},
-	{config.PasswordManual, M("Choose from a list"),
-		M("Password fields get a drop-down list of the saved passwords; nothing is tried by itself.")},
-	{config.PasswordOff, M("Off"), M("The saved passwords are kept but not used.")},
+		M("Try the saved passwords before asking. For archives whose password can't be verified in advance, they are only offered in the password field's drop-down list.")},
+	{config.PasswordManual, M("Select manually"),
+		M("When a password is asked for, the saved passwords are offered in a drop-down list.")},
+	{config.PasswordOff, M("Disabled"), M("The saved passwords are kept, but never tried or offered.")},
 }
 
 // splitPasswords returns the non-empty lines of the password list, as typed
@@ -96,9 +96,9 @@ func (s *settings) passwordBookCard(gtx C, th *Theme) D {
 	return cardSections(gtx, th, "", // the page title says it
 		func(gtx C) D {
 			return col(gtx,
-				layout.Rigid(th.Subheading(T("Passwords")).Layout),
+				layout.Rigid(th.Subheading(T("Saved passwords")).Layout),
 				vgap(4),
-				layout.Rigid(th.Muted(T("One per line. Saved as plain text in the settings file.")).Layout),
+				layout.Rigid(th.Muted(T("One per line. Stored as plain text in the settings file, which is not encrypted.")).Layout),
 				vgap(10),
 				layout.Rigid(func(gtx C) D {
 					// a few lines tall, scrolls when the list is longer
@@ -117,10 +117,10 @@ func (s *settings) passwordBookCard(gtx C, th *Theme) D {
 					desc = T(c.desc)
 				}
 			}
-			return th.SegmentedRow(gtx, th.Subheading(T("Use the password book")).Layout, &s.bookMode, segs, desc)
+			return th.SegmentedRow(gtx, th.Subheading(T("When a password is needed")).Layout, &s.bookMode, segs, desc)
 		},
-		setting(T("Maximum simultaneous attempts"),
-			T("Each attempt runs its own 7-Zip process (1–{{.Max}}).", "Max", config.MaxPasswordConcurrency),
+		setting(T("Passwords tried in parallel"),
+			T("How many passwords are tried in parallel (1–{{.Max}}); each one uses its own 7-Zip process. Only applies when trying automatically.", "Max", config.MaxPasswordConcurrency),
 			func(gtx C) D {
 				if s.bookMode.Value != string(config.PasswordAuto) { // only automatic tries run several at a time
 					gtx = gtx.Disabled()
