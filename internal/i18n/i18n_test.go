@@ -130,13 +130,14 @@ func TestLocalize(t *testing.T) {
 	if got := T("Extracting {{.Current}} of {{.Total}}", "Current", 1, "Total", 2); got != "Extracting 1 of 2" {
 		t.Errorf("en template: %q", got)
 	}
-	Set("zh")
-	if Current() != "zh" || T("Extract") == "Extract" {
-		t.Errorf("zh not applied: %q", T("Extract"))
-	}
-	if got := N("{{.Count}} archive", "{{.Count}} archives", 3); !strings.Contains(got, "3") {
-		t.Errorf("zh plural: %q", got)
-	}
+	// Chinese is temporarily disabled; uncomment the block to test it again.
+	// Set("zh")
+	// if Current() != "zh" || T("Extract") == "Extract" {
+	// 	t.Errorf("zh not applied: %q", T("Extract"))
+	// }
+	// if got := N("{{.Count}} archive", "{{.Count}} archives", 3); !strings.Contains(got, "3") {
+	// 	t.Errorf("zh plural: %q", got)
+	// }
 	Set("zh-TW") // unknown code falls back to English
 	if Current() != "en" {
 		t.Errorf("fallback: %s", Current())

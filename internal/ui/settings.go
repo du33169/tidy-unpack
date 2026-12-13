@@ -78,7 +78,9 @@ func (p settingsPage) subtitle() string {
 	case pagePasswords:
 		return T("Passwords saved in advance for encrypted archives.")
 	}
-	return T("Language, theme, 7-Zip integration and what happens around an extraction.")
+	// Language selection is temporarily disabled.
+	// return T("Language, theme, 7-Zip integration and what happens around an extraction.")
+	return T("Theme, 7-Zip integration and what happens around an extraction.")
 }
 
 func newSettings(st *state) *settings {

@@ -13,7 +13,7 @@ import (
 
 	"tidyunpack/internal/archive"
 	"tidyunpack/internal/config"
-	"tidyunpack/internal/i18n"
+	// "tidyunpack/internal/i18n" // language selection is temporarily disabled
 	"tidyunpack/internal/logx"
 	"tidyunpack/internal/sevenzip"
 	"tidyunpack/internal/winx"
@@ -68,13 +68,14 @@ func (s *settings) updateGeneral(gtx C) (changed bool) {
 		slog.Info("7z path entered", "path", s.path.ed.Text())
 		s.setSevenZip(s.path.ed.Text())
 	}
-	if s.lang.Update(gtx) {
-		code := s.lang.Value
-		if code == "system" {
-			code = ""
-		}
-		s.st.setLanguage(code)
-	}
+	// Language selection is temporarily disabled; uncomment to offer it again.
+	// if s.lang.Update(gtx) {
+	// 	code := s.lang.Value
+	// 	if code == "system" {
+	// 		code = ""
+	// 	}
+	// 	s.st.setLanguage(code)
+	// }
 	if s.theme.Update(gtx) {
 		s.st.setTheme(config.Theme(s.theme.Value))
 	}
@@ -140,16 +141,18 @@ var themeChoices = []struct {
 	{config.ThemeDark, M("Dark")},
 }
 
-// interfaceCard: the language and the theme of the interface.
+// interfaceCard: the theme of the interface.
 func (s *settings) interfaceCard(gtx C, th *Theme) D {
 	return cardSections(gtx, th, "",
-		func(gtx C) D {
-			segs := []segment{{"system", T("System")}}
-			for _, l := range i18n.Languages {
-				segs = append(segs, segment{l.Code, l.Native})
-			}
-			return th.DropdownRow(gtx, th.Heading(T("Language")).Layout, &s.lang, segs, "")
-		},
+		// Language selection is temporarily disabled; uncomment to offer it
+		// again (and the block in updateGeneral).
+		// func(gtx C) D {
+		// 	segs := []segment{{"system", T("System")}}
+		// 	for _, l := range i18n.Languages {
+		// 		segs = append(segs, segment{l.Code, l.Native})
+		// 	}
+		// 	return th.DropdownRow(gtx, th.Heading(T("Language")).Layout, &s.lang, segs, "")
+		// },
 		func(gtx C) D {
 			segs := make([]segment, len(themeChoices))
 			for i, c := range themeChoices {

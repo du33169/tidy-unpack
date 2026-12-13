@@ -68,4 +68,5 @@ tidy-unpack --config PATH         use another settings file (default: tidy-unpac
 UI strings are written in English directly in the code via `T("...")`, `N(one, other, n)` and `M("...")`
 (mark only, translated where displayed). `locales/zh.toml` maps each English string to Chinese.
 `pixi run test` fails on missing / unused entries and on mismatched `{{.Placeholders}}`, printing a
-ready-to-paste line for each missing string. Language = System / English / 简体中文 in Settings.
+ready-to-paste line for each missing string. Language selection is temporarily disabled while the Chinese
+translation is reworked: the UI is English-only, and `zh.toml` is still checked so it stays ready to re-enable.

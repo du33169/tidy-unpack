@@ -76,7 +76,8 @@ func TestPasswordBookDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.UI.Language != "zh" || !reflect.DeepEqual(c.PasswordBook, Default().PasswordBook) {
+	// Chinese is temporarily disabled, so "zh" falls back to the system.
+	if c.UI.Language != "" || !reflect.DeepEqual(c.PasswordBook, Default().PasswordBook) {
 		t.Fatalf("got %+v", c)
 	}
 }

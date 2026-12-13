@@ -34,7 +34,8 @@ type Language struct {
 
 var Languages = []Language{
 	{"en", "English", language.English},
-	{"zh", "简体中文", language.SimplifiedChinese},
+	// Chinese is temporarily disabled; uncomment to offer it again.
+	// {"zh", "简体中文", language.SimplifiedChinese},
 }
 
 var (
