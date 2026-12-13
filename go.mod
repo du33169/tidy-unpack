@@ -10,11 +10,11 @@ require (
 	github.com/fyne-io/oksvg v0.2.0
 	github.com/ncruces/zenity v0.10.15
 	github.com/nicksnyder/go-i18n/v2 v2.7.0
-	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
-	golang.org/x/exp/shiny v0.0.0-20250408133849-7e4ce0ab07d0
-	golang.org/x/mod v0.43.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/text v0.44.0
+	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
+	golang.org/x/exp/shiny v0.0.0-20261211212107-2c960c75c82f
+	golang.org/x/mod v0.44.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/text v0.45.0
 )
 
 require (
@@ -22,9 +22,9 @@ require (
 	github.com/akavel/rsrc v0.10.2 // indirect
 	github.com/dchest/jsmin v1.0.0 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
-	github.com/godbus/dbus/v5 v5.2.2 // indirect
+	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/josephspurrier/goversioninfo v1.7.0 // indirect
-	github.com/randall77/makefat v0.0.0-20260406194835-1b91746796b7 // indirect
-	golang.org/x/image v0.44.0 // indirect
-	golang.org/x/net v0.48.0 // indirect
+	github.com/randall77/makefat v0.0.0-20261123224909-984af5037a54 // indirect
+	golang.org/x/image v0.49.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 )
