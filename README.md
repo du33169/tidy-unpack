@@ -50,6 +50,21 @@ Now, Tidy Unpack skips the mess for you in one click.
 - **Password book**: save frequently used archive passwords to auto-try, instead of typing them again and again.
 - **Fast and lightweight**: single small binary, no Electron, no webview.
 
+## Screenshots
+
+<table>
+  <tr>
+    <th>Right-click menu</th>
+    <th>Main window</th>
+    <th>Preview and extract</th>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/context-menu.png" width="1030" alt="Explorer context menu of an archive with Smart extract and Preview and extract"></td>
+    <td><img src="assets/screenshots/main-extract.png" width="636" alt="Main window: drop archives to extract"></td>
+    <td><img src="assets/screenshots/preview-extract.png" width="591" alt="Preview and extract: choose how the archive is unpacked"></td>
+  </tr>
+</table>
+
 ## Installation
 
 1. Install [7-Zip](https://www.7-zip.org/).

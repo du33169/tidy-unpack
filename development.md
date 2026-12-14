@@ -13,6 +13,7 @@ project (`GOMODCACHE=%PIXI_PROJECT_ROOT%\.cache\go\pkg\mod`, `GOCACHE=...`) or t
 | `pixi run test` / `vet` / `fmt` / `tidy` | Tests (end-to-end tests use the installed 7-Zip) / checks |
 | `pixi run installer` | Per-user installer → `dist/tidy-unpack-<version>-setup.exe` (needs Inno Setup 7 `ISCC` on PATH; see `installer/tidy-unpack.iss`) |
 | `pixi run install-menu` / `uninstall-menu` | Add / remove the Explorer context menu for `bin/tidy-unpack.exe` |
+| `pixi run screenshots` | Render the README screenshots into `assets/screenshots`: the UI is drawn off screen with the made-up archives in `tools/screenshots` |
 
 ## Versioning
 

@@ -12,6 +12,7 @@ vet = { cmd = "go vet ./...", description = "Static checks" }
 test = { cmd = "go test ./...", description = "Run unit tests" }
 # Collect license texts into internal/ui/licenses (generated, git-ignored) for embedding.
 licenses = { cmd = "go run ./tools/genlicenses", description = "Generate the embedded license texts" }
+screenshots = { cmd = "go run ./tools/screenshots", depends-on = ["licenses"], description = "Render the README screenshots into assets/screenshots" }
 # Pixi refreshes the ICO and resource when their inputs change.
 icon-resource = { cmd = "go tool rsrc -arch amd64 -ico assets/logo/tidy-unpack.ico -o cmd/tidy-unpack/icon_windows_amd64.syso", depends-on = ["icon-ico"], inputs = ["assets/logo/tidy-unpack.ico", "go.mod", "go.sum"], outputs = ["cmd/tidy-unpack/icon_windows_amd64.syso"], description = "Create the Windows icon resource from the ICO" }
 icons = { depends-on = ["icon-resource"], description = "Prepare the Windows application icon resource" }

@@ -616,6 +616,9 @@ func (p *planner) extractHint() string {
 		"Enter the passwords of {{.Count}} encrypted archives first", missing-checking)
 }
 
+// pathExists marks result entries that already exist (replaced for screenshots).
+var pathExists = fsutil.Exists
+
 // result builds (and caches) the tree of what the destination will contain.
 func (p *planner) result(it *planItem) *engine.Node {
 	keep := it.keep()
@@ -634,7 +637,7 @@ func (p *planner) result(it *planItem) *engine.Node {
 		n := &engine.Node{Name: c, Dir: true}
 		path = filepath.Join(path, c)
 		it.resBadges[n] = badgeNew
-		if fsutil.Exists(path) {
+		if pathExists(path) {
 			it.resBadges[n] = badgeExists
 		}
 		parent.Children = []*engine.Node{n}
@@ -646,7 +649,7 @@ func (p *planner) result(it *planItem) *engine.Node {
 	parent.Truncated = payload.Truncated
 	if len(comps) == 0 {
 		for _, c := range payload.Children {
-			if fsutil.Exists(filepath.Join(target, c.Name)) {
+			if pathExists(filepath.Join(target, c.Name)) {
 				it.resBadges[c] = badgeExists
 			}
 		}
