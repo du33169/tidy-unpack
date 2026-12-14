@@ -229,6 +229,13 @@ func (noPrompt) ChooseLayout(LayoutRequest) (Keep, bool, bool)          { return
 func (noPrompt) Password(PasswordRequest) (string, bool, bool)          { return "", false, false }
 func (noPrompt) Conflict(ConflictRequest) (config.Conflict, bool, bool) { return "", false, false }
 
+// initialPrompt accepts the suggested layout, as the preview does.
+type initialPrompt struct{ noPrompt }
+
+func (initialPrompt) ChooseLayout(req LayoutRequest) (Keep, bool, bool) {
+	return req.Initial, req.DeleteOriginal, true
+}
+
 // End-to-end with a real 7-Zip (skipped when not installed).
 func TestRunEndToEnd(t *testing.T) {
 	det, _, err := sevenzip.Find(context.Background())
@@ -243,7 +250,7 @@ func TestRunEndToEnd(t *testing.T) {
 	}
 	cases := []tc{
 		{"nested-default", []string{"A/B/x.txt", "A/B/y/z.txt"}, config.RuleDefault,
-			[]string{"A/", "A/x.txt", "A/y/", "A/y/z.txt"}},
+			[]string{"A/", "A/B/", "A/B/x.txt", "A/B/y/", "A/B/y/z.txt"}},
 		{"single-dir-default", []string{"A/x.txt", "A/y.txt"}, config.RuleDefault,
 			[]string{"A/", "A/x.txt", "A/y.txt"}},
 		{"single-file-default", []string{"f.txt"}, config.RuleDefault, []string{"f.txt"}},
@@ -269,7 +276,7 @@ func TestRunEndToEnd(t *testing.T) {
 			}
 			cfg := config.Default()
 			cfg.Integration.SevenZipPath = det.Path
-			r := NewRunner(Options{Config: cfg, Rule: c.rule, Prompter: noPrompt{}})
+			r := NewRunner(Options{Config: cfg, Rule: c.rule, Prompter: initialPrompt{}})
 			if _, err := r.Run(context.Background(), archive.Resolve([]string{arc})[0], nil); err != nil {
 				t.Fatal(err)
 			}

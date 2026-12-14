@@ -39,7 +39,7 @@ func TestSaveLoadNestedLayout(t *testing.T) {
     "perType": {
       "singleFile": "here",
       "singleFolder": "here",
-      "nestedFolders": "top-only",
+      "nestedFolders": "here",
       "multipleItems": "parent"
     }
   },

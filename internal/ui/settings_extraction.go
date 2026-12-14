@@ -17,7 +17,7 @@ var ruleChoices = []struct {
 	{config.RuleParent, M("Create parent folder"), M("Always put the content into a new folder named after the archive")},
 	{config.RuleHere, M("Extract here"), M("Put the content straight into the destination as it is, without a parent folder")},
 	{config.RuleAsk, M("Ask every time"), M("Show the content tree every time and choose which levels to keep")},
-	{config.RulePerType, M("Set per type"), M("Configure the four content types below")},
+	{config.RulePerType, M("Custom rules"), M("Configure the four content types below")},
 }
 
 func ruleDesc(r string) string {
@@ -83,7 +83,7 @@ func (s *settings) extractionCard(gtx C, th *Theme) D {
 		for i, r := range ruleChoices {
 			segs[i] = segment{string(r.r), T(r.label)}
 		}
-		desc := T("Used when the auto extraction rule is \"Set per type\".")
+		desc := T("Used when the auto extraction rule is \"Custom rules\".")
 		if !custom {
 			desc = T("Decided by the current rule; the effective choice is shown.")
 		}

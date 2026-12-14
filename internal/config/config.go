@@ -103,7 +103,7 @@ var shapes = [...]shapeInfo{
 		options:  []option{{ActParent, "x/A/{…}"}, {ActHere, "A/{…}"}, {ActNoFolders, "{…}"}, {ActAsk, ""}},
 	},
 	ShapeNested: {
-		name: i18n.M("nested folders"), sample: "A/B/…/{…}", def: ActTopOnly,
+		name: i18n.M("nested folders"), sample: "A/B/…/{…}", def: ActHere,
 		hereDesc: i18n.M("Keep the nested folders as they are"),
 		options: []option{
 			{ActParent, "x/A/B/…/{…}"}, {ActHere, "A/B/…/{…}"}, {ActNoFolders, "{…}"},
