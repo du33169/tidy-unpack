@@ -24,7 +24,7 @@ const FileName = appinfo.ID + ".json"
 // the defaults.
 const Version = 1
 
-// Rule is the auto extraction rule: how "Auto extract" lays out the content.
+// Rule is the auto extraction rule: how "Smart extract" lays out the content.
 type Rule string
 
 const (

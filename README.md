@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  A smart but unobtrusive archive extractor that keeps your folders tidy, powered by 7-Zip.
+  A small, open-source Windows utility that adds smart extraction to 7-Zip.
 </p>
 
 <p align="center">
@@ -34,16 +34,20 @@
 
 **Extract Here** floods your folder with files? **Extract to folder** leaves the output annoyingly nested?
 
-Now, Tidy Unpack skips the mess for you.
+Now, Tidy Unpack skips the mess for you in one click.
+
+- `report.zip {report.pdf}`                      -> `report.pdf`
+- `photos.zip {A.png, B.png, C.png}`   -> `photos/{A.png, B.png, C.png}`
+- `proj.zip {proj/{doc.md, hello.c}}` -> `proj/{doc.md, hello.c}`
 
 ## Features
 
-- **Smart extraction rules**: automatically pick the tidiest unpack structure based on the archive contents. You can customize the rules too.
+- **Smart extraction**: automatically pick the tidiest unpack structure based on the archive contents. You can customize the rules too.
 - **Right-click menu**: extract the way you always have.
-- **Interactive extract**: need more control? Preview the file structure after extraction and choose a strategy.
-- **Password book**: save frequently used passwords to auto-try, instead of typing them again and again.
-- **Continuous extraction**: also extract archives nested inside another archive, like tar.gz.
+- **Preview and extract**: need more control? Preview the file structure after extraction and choose a strategy.
+- **Continuous extraction**: also extract the single archive nested inside another one, like tar.gz.
 - **Clean up**: move the original archive (and all its volumes) to the Recycle Bin.
+- **Password book**: save frequently used archive passwords to auto-try, instead of typing them again and again.
 - **Fast and lightweight**: single small binary, no Electron, no webview.
 
 ## Installation
@@ -56,7 +60,7 @@ Now, Tidy Unpack skips the mess for you.
 
 ### Right-click menu
 
-Right-click an archive and choose **Auto extract** to use your rules, or **Interactive extract…** to review the layout first. On Windows 11, look under **Show more options**.
+Right-click an archive and choose **Smart extract** to use your rules, or **Preview and extract…** to review the layout first. On Windows 11, look under **Show more options**.
 
 ### From the app
 

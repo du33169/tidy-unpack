@@ -98,7 +98,7 @@ func (s *settings) passwordBookCard(gtx C, th *Theme) D {
 			return col(gtx,
 				layout.Rigid(th.Subheading(T("Saved passwords")).Layout),
 				vgap(4),
-				layout.Rigid(th.Muted(T("One per line. Stored as plain text in the settings file, which is not encrypted.")).Layout),
+				layout.Rigid(th.Muted(T("One per line. Stored as plain text in the unencrypted settings file. Do not save sensitive passwords.")).Layout),
 				vgap(10),
 				layout.Rigid(func(gtx C) D {
 					// a few lines tall, scrolls when the list is longer

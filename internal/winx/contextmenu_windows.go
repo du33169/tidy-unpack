@@ -31,8 +31,8 @@ type MenuItem struct {
 }
 
 var MenuItems = []MenuItem{
-	{"01auto", i18n.M("Auto extract"), "auto"},
-	{"02ask", i18n.M("Interactive extract…"), "ask"},
+	{"01auto", i18n.M("Smart extract"), "auto"},
+	{"02ask", i18n.M("Preview and extract…"), "ask"},
 }
 
 // MenuState describes the registration.

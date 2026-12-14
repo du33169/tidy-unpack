@@ -260,7 +260,7 @@ func (w *wizard) step1(gtx C, th *Theme) D {
 		vgap(16),
 		layout.Rigid(func(gtx C) D {
 			return th.SwitchRow(gtx, &w.menu, T("Add to the Explorer context menu"),
-				T("Auto extract / Interactive extract… (on Windows 11 under \"Show more options\")"))
+				T("Smart extract / Preview and extract… (on Windows 11 under \"Show more options\")"))
 		}),
 		layout.Rigid(func(gtx C) D {
 			if w.menuErr == "" {
