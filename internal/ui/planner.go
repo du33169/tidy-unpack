@@ -1056,6 +1056,7 @@ func (p *planner) trees(gtx C, th *Theme, it *planItem) D {
 	}
 	return layout.Flex{}.Layout(gtx,
 		pane(T("Archive content"), T("Uncheck a level to drop it"), func(gtx C) D {
+			it.src.checks = true
 			return it.src.Layout(gtx, th, it.srcRoot, func(n *engine.Node) rowDeco {
 				lvl, isLevel := it.level[n]
 				if !isLevel {
