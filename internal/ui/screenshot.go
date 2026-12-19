@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"os"
 	"time"
 
 	"gioui.org/f32"
@@ -73,6 +74,8 @@ func RenderShot(s Shot) (*image.RGBA, error) {
 	}
 	defer func(f func(string) bool) { pathExists = f }(pathExists)
 	pathExists = func(string) bool { return false }
+	defer func(f func(string, int, func(string) bool) ([]os.DirEntry, bool, error)) { sampleDir = f }(sampleDir)
+	sampleDir = func(string, int, func(string) bool) ([]os.DirEntry, bool, error) { return nil, false, nil }
 
 	cfg := config.Default()
 	cfg.Integration.SevenZipPath = `C:\Program Files\7-Zip\7z.exe`

@@ -6,6 +6,8 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -22,6 +24,10 @@ const (
 	badgeNone badgeKind = iota
 	badgeNew
 	badgeExists
+	badgeOnDisk // result tree: already in the destination (no badge, dimmed)
+	badgeSource // result tree: the archive itself, in the destination
+	badgeDelete // ... and deleted after the extraction
+	badgeMore   // result tree: "…" row for the existing entries not shown
 )
 
 // rowDeco decorates one tree row.
@@ -31,6 +37,9 @@ type rowDeco struct {
 	iconC  color.NRGBA
 	label  string // default: node name
 	dim    bool   // dropped level
+	strike bool   // strike the label through
+	noIcon bool   // leave the icon's place empty
+	noSize bool   // no file size
 	strong bool
 	badge  string
 	kind   badgeKind
@@ -123,6 +132,9 @@ func (t *treeView) row(gtx C, th *Theme, r treeRow, d rowDeco) D {
 				return layout.Inset{Right: 8}.Layout(gtx, func(gtx C) D { return th.Checkbox(gtx, d.check, "") })
 			}),
 			layout.Rigid(func(gtx C) D {
+				if d.noIcon {
+					return D{Size: image.Pt(gtx.Dp(18), gtx.Dp(18))}
+				}
 				ic, c := d.icon, d.iconC
 				if ic == nil {
 					ic, c = icFile, colFaint
@@ -155,7 +167,18 @@ func (t *treeView) row(gtx C, th *Theme, r treeRow, d rowDeco) D {
 						if d.strong {
 							l.Font.Weight = font.Medium
 						}
-						return l.Layout(gtx)
+						if !d.strike {
+							return l.Layout(gtx)
+						}
+						// Gio text has no strikethrough: draw it at the text's own width
+						minX := gtx.Constraints.Min.X
+						gtx.Constraints.Min.X = 0
+						dims := l.Layout(gtx)
+						y := dims.Size.Y - dims.Baseline - gtx.Sp(13.5)*3/10
+						r := clip.Rect{Min: image.Pt(0, y), Max: image.Pt(dims.Size.X, y+max(1, gtx.Dp(1)))}
+						paint.FillShape(gtx.Ops, fg, r.Op())
+						dims.Size.X = max(dims.Size.X, minX)
+						return dims
 					}),
 					layout.Rigid(func(gtx C) D {
 						if d.badge == "" {
@@ -166,7 +189,7 @@ func (t *treeView) row(gtx C, th *Theme, r treeRow, d rowDeco) D {
 				)
 			}),
 			layout.Rigid(func(gtx C) D {
-				if n.Dir {
+				if n.Dir || d.noSize {
 					return D{}
 				}
 				return layout.Inset{Left: 10}.Layout(gtx, th.Small(humanSize(n.Size)).Layout)
@@ -180,8 +203,13 @@ func (t *treeView) row(gtx C, th *Theme, r treeRow, d rowDeco) D {
 func (t *Theme) Badge(gtx C, kind badgeKind, label string) D {
 	gtx.Constraints.Min = image.Point{}
 	bg, fg := colAccentSoft, colAccent
-	if kind == badgeExists {
+	switch kind {
+	case badgeExists:
 		bg, fg = colWarnBg, colWarn
+	case badgeSource:
+		bg, fg = colHover, colMuted
+	case badgeDelete:
+		bg, fg = colDangerBg, colDanger
 	}
 	return surface(gtx, bg, color.NRGBA{}, 5, layout.Inset{Top: 1, Bottom: 1, Left: 6, Right: 6}, func(gtx C) D {
 		l := t.Text(11.5, fg, label)

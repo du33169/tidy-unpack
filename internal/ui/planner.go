@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"image/color"
+	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -616,10 +618,20 @@ func (p *planner) extractHint() string {
 		"Enter the passwords of {{.Count}} encrypted archives first", missing-checking)
 }
 
-// pathExists marks result entries that already exist (replaced for screenshots).
-var pathExists = fsutil.Exists
+// pathExists marks result entries that already exist, and sampleDir shows
+// some of what the destination already holds (both replaced for screenshots).
+var (
+	pathExists = fsutil.Exists
+	sampleDir  = readSample
+)
 
-// result builds (and caches) the tree of what the destination will contain.
+// maxOnDisk caps the existing entries shown per destination folder.
+const maxOnDisk = 10
+
+// result builds (and caches) the tree of what the destination will contain:
+// the planned folders and the payload, with what the destination folder
+// already holds listed after them (dimmed, not expandable) so the result can
+// be judged in context.
 func (p *planner) result(it *planItem) *engine.Node {
 	keep := it.keep()
 	target := p.target(it)
@@ -647,15 +659,90 @@ func (p *planner) result(it *planItem) *engine.Node {
 	payload := engine.Payload(*it.an)
 	parent.Children = payload.Children
 	parent.Truncated = payload.Truncated
-	if len(comps) == 0 {
+	// the payload lands in the destination or an existing folder: mark clashes
+	if parent == root || it.resBadges[parent] == badgeExists {
 		for _, c := range payload.Children {
-			if pathExists(filepath.Join(target, c.Name)) {
+			if pathExists(filepath.Join(path, c.Name)) {
 				it.resBadges[c] = badgeExists
 			}
 		}
 	}
+	addExisting(it, root, target)
 	it.resRoot = root
 	return root
+}
+
+// addExisting appends to the destination node root a glimpse of what the
+// folder dir already holds under names not planned: the item's own archive
+// volumes (badgeSource), then up to maxOnDisk other entries (badgeOnDisk)
+// and a "…" row when there are more. Existing folders are shown without
+// their content.
+func addExisting(it *planItem, root *engine.Node, dir string) {
+	taken := func(name string) bool {
+		return slices.ContainsFunc(root.Children, func(c *engine.Node) bool { return strings.EqualFold(c.Name, name) })
+	}
+	var add []*engine.Node
+	var volumes []string // base names of the volumes found in dir
+	for _, v := range it.set.Volumes {
+		name := filepath.Base(v)
+		if strings.EqualFold(filepath.Dir(v), filepath.Clean(dir)) && !taken(name) && pathExists(v) {
+			volumes = append(volumes, name)
+			c := &engine.Node{Name: name}
+			it.resBadges[c] = badgeSource
+			add = append(add, c)
+		}
+	}
+	entries, more, err := sampleDir(dir, maxOnDisk, func(name string) bool {
+		return !taken(name) && !slices.ContainsFunc(volumes, func(v string) bool { return strings.EqualFold(v, name) })
+	})
+	if err != nil {
+		slog.Debug("cannot list the destination", "dir", dir, "err", err)
+	}
+	// by name only, like the listing itself (NTFS keeps names in order): a
+	// folders-first order would hide that unread folders may follow the "…"
+	slices.SortFunc(entries, func(a, b os.DirEntry) int {
+		return strings.Compare(strings.ToLower(a.Name()), strings.ToLower(b.Name()))
+	})
+	for _, e := range entries {
+		c := &engine.Node{Name: e.Name(), Dir: e.IsDir()}
+		it.resBadges[c] = badgeOnDisk
+		add = append(add, c)
+	}
+	if more {
+		c := &engine.Node{Name: "…"}
+		it.resBadges[c] = badgeMore
+		add = append(add, c)
+	}
+	root.Children = slices.Concat(root.Children, add)
+}
+
+// readSample reads the entries of dir in the directory's own order and
+// returns the first n that keep accepts, and whether there are more; it
+// stops one entry past them.
+func readSample(dir string, n int, keep func(name string) bool) (out []os.DirEntry, more bool, err error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	for {
+		batch, err := f.ReadDir(n + 1 - len(out))
+		for _, e := range batch {
+			if !keep(e.Name()) {
+				continue
+			}
+			if len(out) == n {
+				return out, true, nil
+			}
+			out = append(out, e)
+		}
+		if err != nil { // io.EOF at the end; on a read error, show what was read
+			if errors.Is(err, io.EOF) {
+				err = nil
+			}
+			return out, false, err
+		}
+	}
 }
 
 // ---- layout ---------------------------------------------------------------
@@ -996,6 +1083,16 @@ func (p *planner) trees(gtx C, th *Theme, it *planItem) D {
 					return rowDeco{badge: T("New"), kind: badgeNew, strong: true}
 				case badgeExists:
 					return rowDeco{badge: T("Exists"), kind: badgeExists}
+				case badgeOnDisk: // already in the destination, left as is
+					return rowDeco{dim: true, noSize: true}
+				case badgeMore: // more of them than shown
+					return rowDeco{dim: true, noIcon: true, noSize: true}
+				case badgeSource: // this archive, deleted afterwards if asked
+					if p.del.Value {
+						return rowDeco{icon: icArchive, dim: true, noSize: true, strike: true,
+							badge: T("To delete"), kind: badgeDelete}
+					}
+					return rowDeco{icon: icArchive, dim: true, noSize: true, badge: T("Source"), kind: badgeSource}
 				}
 				return rowDeco{}
 			})
