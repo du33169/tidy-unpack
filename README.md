@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  A small, open-source Windows utility that adds smart extraction to 7-Zip.
+   A lightweight companion that brings smart extraction to 7-Zip users.
 </p>
 
 <p align="center">
